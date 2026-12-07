@@ -105,35 +105,22 @@ export const MiniBatteryIcon: React.FC<{
 
 export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
   linkStatus,
-  hostDisplay,
   wibTime,
   batteryLevel,
   batteryCharging,
   isBrowserOnline,
 }) => {
-  const hostIpOnly = hostDisplay.split(':')[0] || hostDisplay;
   const isActive = linkStatus === 'active';
-  const isReady = linkStatus === 'signaling-connected';
-  const isNegotiating = linkStatus === 'negotiating';
-  const isManual = linkStatus === 'manual-pairing';
 
   const statusText = isActive
-    ? `LINK ACTIVE • LAN P2P (HOST: ${hostIpOnly})`
-    : isNegotiating
-      ? `HANDSHAKE SDP • LAN P2P (HOST: ${hostIpOnly})`
-      : isReady
-        ? `SIGNALING READY • LAN P2P (HOST: ${hostIpOnly})`
-        : isManual
-          ? `DIRECT QR READY • OFFLINE LAN (HOST: ${hostIpOnly})`
-          : `SCANNING ${hostDisplay} • QR SIAGA`;
+    ? 'LINK ACTIVE • LAN P2P'
+    : 'STANDBY • MENUNGGU KABIN LAWAN';
 
   const dotClass = isActive
-    ? 'bg-emerald-400 shadow-[0_0_10px_rgba(74,222,128,0.95)]'
-    : isReady
-      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(74,222,128,0.75)]'
-      : 'bg-amber-400 shadow-[0_0_9px_rgba(251,191,36,0.9)]';
+    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+    : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] animate-status-blink';
 
-  const statusTextClass = isActive || isReady ? 'text-[#5ee872]' : 'text-amber-300';
+  const statusTextClass = isActive ? 'text-emerald-400' : 'text-amber-300';
 
   return (
     <header className="shrink-0 z-30 pt-safe w-full select-none">
@@ -172,14 +159,14 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
         />
       </div>
 
-      {/* Row 2: Tactical Digital Status Sub-Strip (Battery + Wi-Fi | Live Link Status | Digital WIB Clock) */}
+      {/* Row 2: Clean Digital Status Sub-Strip (Battery + Wi-Fi | Single LED Dot Status | Digital WIB Clock) */}
       <div className="bg-slate-950/90 backdrop-blur border-b border-emerald-500/40 px-3 sm:px-5 py-1 flex items-center justify-between gap-2 min-h-[26px] sm:min-h-[28px]">
         {/* Left Indicators: Battery & Wi-Fi */}
         <div className="flex items-center gap-2 shrink-0">
           <MiniBatteryIcon level={batteryLevel} charging={batteryCharging} />
           {isBrowserOnline ? (
             <Wifi
-              className="w-3.5 h-3.5 text-[#75d983]"
+              className="w-3.5 h-3.5 text-emerald-400"
               aria-label="Wi-Fi LAN siap"
             />
           ) : (
@@ -190,18 +177,18 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
           )}
         </div>
 
-        {/* Center Live Status Text */}
+        {/* Center Single LED Dot Indicator */}
         <div
-          className="flex items-center justify-center gap-1.5 min-w-0 flex-1"
+          className="flex items-center justify-center gap-2 min-w-0 flex-1"
           role="status"
           aria-live="polite"
         >
           <span
-            className={`h-2 w-2 rounded-full shrink-0 animate-status-blink ${dotClass}`}
+            className={`h-2.5 w-2.5 rounded-full shrink-0 ${dotClass}`}
             aria-hidden="true"
           />
           <span
-            className={`font-display tabular-nums font-semibold uppercase tracking-[0.06em] text-[11px] sm:text-[13px] lg:text-[14px] leading-none whitespace-nowrap truncate ${statusTextClass}`}
+            className={`font-display tabular-nums font-semibold uppercase tracking-[0.07em] text-[11px] sm:text-[13px] lg:text-[14px] leading-none whitespace-nowrap truncate ${statusTextClass}`}
           >
             {statusText}
           </span>

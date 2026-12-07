@@ -76,14 +76,15 @@
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.92));
 }
 
-/* Dark tactical topographic + emerald grid backdrop inside video stage */
-.tactical-grid-bg {
-  background-color: #070d0a;
-  background-image:
-    radial-gradient(ellipse at 56% 48%, rgba(28, 66, 44, 0.34) 0%, rgba(7, 15, 11, 0.88) 58%, #040806 100%),
-    linear-gradient(to right, rgba(74, 222, 128, 0.08) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(74, 222, 128, 0.08) 1px, transparent 1px);
-  background-size: 100% 100%, 44px 44px, 44px 44px;
+/* Clean matte dark backdrop inside standby video stage (no radar/grid clutter) */
+.tactical-stage-bg {
+  background-color: #050a07;
+  background-image: radial-gradient(
+    ellipse at 50% 42%,
+    rgba(16, 48, 30, 0.28) 0%,
+    rgba(6, 12, 9, 0.96) 62%,
+    #030705 100%
+  );
 }
 
 /* Subtle diagonal glass reflection across the rugged LCD panel */
@@ -156,46 +157,23 @@
   background: linear-gradient(180deg, #ef4444 0%, #b91c1c 52%, #7f1d1d 100%);
 }
 
-/* Compositor-only radar sweep animations */
-@keyframes radar-sweep {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.animate-radar-sweep {
-  animation: radar-sweep 4.6s linear infinite;
-  will-change: transform;
-}
-
-.animate-radar-sweep-slow {
-  animation: radar-sweep 7.2s linear infinite reverse;
-  will-change: transform;
-}
-
+/* Gentle standby LED dot pulse */
 @keyframes status-blink {
   0%,
   100% {
     opacity: 1;
-    transform: scale(1);
   }
   50% {
-    opacity: 0.35;
-    transform: scale(0.86);
+    opacity: 0.3;
   }
 }
 
 .animate-status-blink {
-  animation: status-blink 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  will-change: transform, opacity;
+  animation: status-blink 1.8s ease-in-out infinite;
+  will-change: opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-radar-sweep,
-  .animate-radar-sweep-slow,
   .animate-status-blink {
     animation: none;
   }

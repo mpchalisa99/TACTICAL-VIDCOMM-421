@@ -23,7 +23,7 @@ import type {
   ManualPairingState,
   VideoLayoutMode,
 } from '../hooks/useTacticalVidcomm';
-import { RadarStandbyOverlay, TacticalHudOverlay } from './RadarStandbyOverlay';
+import { RadarStandbyOverlay, TacticalCornerFrame } from './RadarStandbyOverlay';
 
 interface MediaVideoProps {
   stream: MediaStream | null;
@@ -396,12 +396,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const standbyProps = {
     role,
     onRoleChange,
-    hostAddress,
     hostDisplay,
-    onHostAddressChange,
     linkStatus,
-    wsUnavailable,
-    reconnectAttempts,
     mixedContentBlocked,
     localStream,
     manualPairing,
@@ -413,27 +409,18 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     onReleaseLocalCamera,
     onResumeLocalCamera,
     onOpenXiaomiHelp,
-    onForceReconnect,
     onOpenQrPairing,
   };
 
   return (
-    <main className="flex-1 min-h-0 w-full px-2 sm:px-3.5 pt-1.5 pb-1 bg-[#060b08] flex flex-col">
-      {/* Thick Bright Tactical Green Notched HUD Frame Border */}
-      <div className="relative flex-1 min-h-0 w-full border-2 border-[#63b264]/90 shadow-[inset_0_0_24px_rgba(0,0,0,0.72)] bg-[#050a07] overflow-hidden">
-        {/* Left & Right Chamfered Side Armor Notch Ears */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-[30%] bottom-[30%] w-[5px] sm:w-[7px] bg-[#63b264]/85 z-20 [clip-path:polygon(0_0,100%_10px,100%_calc(100%-10px),0_100%)]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute right-0 top-[30%] bottom-[30%] w-[5px] sm:w-[7px] bg-[#63b264]/85 z-20 [clip-path:polygon(0_10px,100%_0,100%_100%,0_calc(100%-10px))]"
-        />
+    <main className="flex-1 min-h-0 w-full px-2 sm:px-3.5 pt-1.5 pb-1 bg-[#050907] flex flex-col">
+      {/* Clean Thin Emerald-Green Video Frame */}
+      <div className="relative flex-1 min-h-0 w-full border border-emerald-500/45 bg-[#040806] overflow-hidden">
+        <TacticalCornerFrame />
 
         {layoutMode === 'split' ? (
-          /* Split 50/50 Zoom-style Landscape Tactical View */
-          <div className="relative h-full w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-emerald-500/45">
+          /* Split 50/50 Landscape Tactical View */
+          <div className="relative h-full w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-emerald-500/35">
             {/* Remote Cabin Pane */}
             <section className="relative h-full w-full overflow-hidden">
               {hasRemoteVideo ? (
@@ -446,7 +433,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               ) : (
                 <RadarStandbyOverlay {...standbyProps} compact />
               )}
-              <TacticalHudOverlay compact />
               <div className="pointer-events-none absolute top-2 left-3 z-20 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
                 {remoteCallsign}
               </div>
@@ -499,13 +485,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               <RadarStandbyOverlay {...standbyProps} />
             )}
 
-            {/* Twin Left-Side Sweeping Radar Scopes + Coordinate Grid & Crosshair HUD */}
-            <TacticalHudOverlay />
-
             {/* Top Subtle Scrim for Text Legibility */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent z-10"
+              className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/65 via-black/20 to-transparent z-10"
             />
 
             {/* TOP-LEFT VIDEO LABEL */}

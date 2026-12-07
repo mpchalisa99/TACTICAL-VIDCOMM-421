@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  compressSDP,
-  decompressSDP,
   extractHostCandidates,
+  hasOnlyMdnsCandidates,
+  packMinimalSDP,
+  unpackMinimalSDP,
 } from '../utils/sdpCodec';
 
 export type CabinRole = 'host' | 'client';
@@ -67,6 +68,7 @@ const CAMERA_RETRY_DELAY_MS = 380;
 const OFFLINE_RTC_CONFIG: RTCConfiguration = {
   iceServers: [],
   iceCandidatePoolSize: 2,
+  bundlePolicy: 'max-bundle',
 };
 
 function sleep(ms: number): Promise<void> {
@@ -167,6 +169,7 @@ export interface ManualPairingState {
   localOfferCode: string;
   localAnswerCode: string;
   hostCandidates: string[];
+  mdnsMasked: boolean;
   error: string | null;
   statusNote: string | null;
 }
@@ -259,6 +262,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     localOfferCode: '',
     localAnswerCode: '',
     hostCandidates: [],
+    mdnsMasked: false,
     error: null,
     statusNote: null,
   });
@@ -383,6 +387,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           localOfferCode: '',
           localAnswerCode: '',
           hostCandidates: [],
+          mdnsMasked: false,
           error: null,
           statusNote: null,
         });
@@ -458,7 +463,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   const createPeerConnection = useCallback(
-    (trickleIce: boolean): RTCPeerConnection => {
+    (trickleIce: boolean, attachInitialTransceivers = true): RTCPeerConnection => {
       closePeerConnection(true);
 
       const pc = new RTCPeerConnection(OFFLINE_RTC_CONFIG);
@@ -467,7 +472,9 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       const incoming = new MediaStream();
       remoteStreamRef.current = incoming;
 
-      attachLocalTracksToPeer(pc);
+      if (attachInitialTransceivers) {
+        attachLocalTracksToPeer(pc);
+      }
 
       pc.ontrack = (event) => {
         const [stream] = event.streams;
@@ -582,6 +589,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         localOfferCode: '',
         localAnswerCode: '',
         hostCandidates: [],
+        mdnsMasked: false,
         error: null,
         statusNote: null,
       });
@@ -649,8 +657,12 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           setSignalingMode(window.__CAPACITOR_VIDCOMM_BRIDGE__ ? 'capacitor-bridge' : 'ws');
           setLinkStatus('negotiating');
           setLocalCandidates([]);
-          const pc = createPeerConnection(true);
+          const pc = createPeerConnection(true, false);
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          for (const tr of pc.getTransceivers()) {
+            if (tr.direction === 'recvonly') tr.direction = 'sendrecv';
+          }
+          await syncTracksToPeerConnection(localStreamRef.current);
           await flushPendingIce(pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
@@ -687,7 +699,14 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         }
       }
     },
-    [closePeerConnection, createPeerConnection, flushPendingIce, initiateAutoOffer, sendSignal]
+    [
+      closePeerConnection,
+      createPeerConnection,
+      flushPendingIce,
+      initiateAutoOffer,
+      sendSignal,
+      syncTracksToPeerConnection,
+    ]
   );
 
   /**
@@ -1251,6 +1270,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       localOfferCode: '',
       localAnswerCode: '',
       hostCandidates: [],
+      mdnsMasked: false,
       error: null,
       statusNote: null,
     });
@@ -1269,6 +1289,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       localOfferCode: '',
       localAnswerCode: '',
       hostCandidates: [],
+      mdnsMasked: false,
       error: null,
       statusNote: null,
     });
@@ -1295,12 +1316,13 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       localOfferCode: '',
       localAnswerCode: '',
       hostCandidates: [],
+      mdnsMasked: false,
       error: null,
-      statusNote: 'Mengumpulkan kandidat IP LAN lokal (iceGatheringState)...',
+      statusNote: 'Mengumpulkan IP LAN lokal...',
     });
 
     try {
-      const pc = createPeerConnection(false);
+      const pc = createPeerConnection(false, true);
       const offer = await pc.createOffer({
         offerToReceiveAudio: true,
         offerToReceiveVideo: true,
@@ -1316,8 +1338,9 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       if (!finalDesc?.sdp) {
         throw new Error('Gagal menghasilkan SDP Offer lokal.');
       }
-      const code = compressSDP(finalDesc);
+      const code = packMinimalSDP(finalDesc);
       const candidates = extractHostCandidates(finalDesc.sdp);
+      const mdnsMasked = hasOnlyMdnsCandidates(finalDesc.sdp);
       setLocalCandidates(candidates);
       setManualPairing({
         isBusy: false,
@@ -1325,11 +1348,14 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         localOfferCode: code,
         localAnswerCode: '',
         hostCandidates: candidates,
+        mdnsMasked,
         error: null,
         statusNote:
           candidates.length > 0
-            ? `QR OFFER siap • ${candidates.length} kandidat LAN (${candidates[0]})`
-            : 'QR OFFER siap • Pastikan kedua tablet di Wi-Fi AP lokal yang sama.',
+            ? `QR OFFER siap • ${candidates[0]}`
+            : mdnsMasked
+              ? 'Izinkan kamera/mikrofon agar IP LAN (192.168.x.x) terbaca.'
+              : 'Pastikan terhubung ke Wi-Fi AP lokal.',
       });
       return code;
     } catch (err) {
@@ -1361,20 +1387,29 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         localOfferCode: '',
         localAnswerCode: '',
         hostCandidates: [],
+        mdnsMasked: false,
         error: null,
-        statusNote: 'Offer terbaca! Mengumpulkan kandidat IP LAN & membuat QR ANSWER...',
+        statusNote: 'Offer terbaca • Membuat QR ANSWER...',
       });
 
       try {
-        const packet = decompressSDP(offerCode);
+        const packet = unpackMinimalSDP(offerCode);
         if (packet.type !== 'offer') {
           throw new Error(
-            'Kode yang dipindai bukan OFFER (VC421:O:). Arahkan ke layar COMMAND POST (HOST).'
+            'Kode yang dipindai bukan OFFER (o|...). Arahkan ke layar COMMAND POST.'
           );
         }
 
-        const pc = createPeerConnection(false);
+        // Apply remote offer FIRST so Unified Plan binds strictly 2 transceivers (audio 0, video 1)
+        const pc = createPeerConnection(false, false);
         await pc.setRemoteDescription(new RTCSessionDescription(packet));
+        for (const tr of pc.getTransceivers()) {
+          if (tr.direction === 'recvonly') {
+            tr.direction = 'sendrecv';
+          }
+        }
+        await syncTracksToPeerConnection(localStreamRef.current);
+
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         const completed = await waitForIceGatheringComplete(pc, ICE_GATHER_TIMEOUT_MS);
@@ -1388,8 +1423,9 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           throw new Error('Gagal menghasilkan SDP Answer lokal.');
         }
 
-        const code = compressSDP(finalDesc);
+        const code = packMinimalSDP(finalDesc);
         const candidates = extractHostCandidates(finalDesc.sdp);
+        const mdnsMasked = hasOnlyMdnsCandidates(finalDesc.sdp);
         setLocalCandidates(candidates);
         setManualPairing({
           isBusy: false,
@@ -1397,9 +1433,9 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           localOfferCode: '',
           localAnswerCode: code,
           hostCandidates: candidates,
+          mdnsMasked,
           error: null,
-          statusNote:
-            'QR ANSWER siap • Arahkan layar ini ke kamera COMMAND POST untuk membuka video!',
+          statusNote: 'QR ANSWER siap • Pindai balik dari COMMAND POST.',
         });
         return code;
       } catch (err) {
@@ -1416,7 +1452,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         answerInFlightRef.current = false;
       }
     },
-    [createPeerConnection]
+    [createPeerConnection, syncTracksToPeerConnection]
   );
 
   const applyManualAnswer = useCallback(async (answerCode: string): Promise<boolean> => {
@@ -1424,7 +1460,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     if (!pc || pc.signalingState !== 'have-local-offer') {
       setManualPairing((prev) => ({
         ...prev,
-        error: 'Belum ada QR OFFER aktif. Tunggu atau ketuk Buat Ulang QR Offer.',
+        error: 'Belum ada QR OFFER aktif. Ketuk muat ulang QR Offer.',
       }));
       return false;
     }
@@ -1434,12 +1470,12 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         ...prev,
         isBusy: true,
         error: null,
-        statusNote: 'QR ANSWER terbaca! Membuka jalur video 2 arah LAN P2P...',
+        statusNote: 'QR ANSWER terbaca • Menghubungkan LAN P2P...',
       }));
-      const packet = decompressSDP(answerCode);
+      const packet = unpackMinimalSDP(answerCode, pc.localDescription?.sdp);
       if (packet.type !== 'answer') {
         throw new Error(
-          'Kode ini bukan ANSWER (VC421:A:). Pindai QR dari layar tablet CABIN FDC.'
+          'Kode ini bukan ANSWER (a|...). Pindai QR dari layar CABIN FDC.'
         );
       }
       await pc.setRemoteDescription(new RTCSessionDescription(packet));
@@ -1448,7 +1484,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         ...prev,
         isBusy: false,
         error: null,
-        statusNote: 'Handshake LAN P2P berjalan • Menunggu stream video...',
+        statusNote: 'Menghubungkan video 2 arah LAN P2P...',
       }));
       return true;
     } catch (err) {
@@ -1469,6 +1505,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       localOfferCode: '',
       localAnswerCode: '',
       hostCandidates: [],
+      mdnsMasked: false,
       error: null,
       statusNote: null,
     });

@@ -1,459 +1,369 @@
-import LZString from 'lz-string';
-
 export interface PairingPacket {
   type: 'offer' | 'answer';
   sdp: string;
 }
 
-const PREFIX_OFFER = 'VC421:O:';
-const PREFIX_ANSWER = 'VC421:A:';
-
-const PRIVATE_IPV4_RE =
-  /^(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})$/;
-const ANY_IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
-
-interface MediaSection {
-  kind: 'session' | 'audio' | 'video' | 'other';
-  lines: string[];
+export interface MinimalSdpFields {
+  t: 'o' | 'a';
+  u: string;
+  p: string;
+  f: string;
+  c: string[];
 }
 
-function splitSdpSections(rawSdp: string): MediaSection[] {
-  const rawLines = rawSdp
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
+const LAN_192_RE = /^192\.168\.\d{1,3}\.\d{1,3}$/;
+const LAN_10_RE = /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const LAN_172_RE = /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/;
+const IPV4_PORT_RE = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/;
 
-  const sections: MediaSection[] = [{ kind: 'session', lines: [] }];
+function isPrivateLanIpv4(ip: string): boolean {
+  if (!ip || ip.includes(':') || ip.toLowerCase().endsWith('.local')) return false;
+  if (ip === '127.0.0.1' || ip === '0.0.0.0') return false;
+  return LAN_192_RE.test(ip) || LAN_10_RE.test(ip) || LAN_172_RE.test(ip);
+}
 
-  for (const line of rawLines) {
-    if (line.startsWith('m=')) {
-      const kind = line.startsWith('m=audio ')
-        ? 'audio'
-        : line.startsWith('m=video ')
-          ? 'video'
-          : 'other';
-      sections.push({ kind, lines: [line] });
-    } else {
-      sections[sections.length - 1].lines.push(line);
-    }
+function ipPriorityRank(ip: string): number {
+  if (LAN_192_RE.test(ip)) return 0;
+  if (LAN_10_RE.test(ip)) return 1;
+  if (LAN_172_RE.test(ip)) return 2;
+  return 3;
+}
+
+/**
+ * Extracts ONLY private LAN IPv4 UDP `host` candidates (`192.168.x.x:port`,
+ * `10.x.x.x:port`, `172.16-31.x.x:port`). Strictly ignores `.local` mDNS,
+ * IPv6, loopback, TCP, srflx, and relay candidates.
+ */
+export function extractHostCandidates(sdp: string): string[] {
+  const seen = new Set<string>();
+  const found: Array<{ entry: string; ip: string }> = [];
+  const regex = /^a=candidate:\S+\s+\d+\s+(\S+)\s+\d+\s+(\S+)\s+(\d+)\s+typ host(?:\s|$)/gim;
+
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(sdp)) !== null) {
+    const proto = match[1].toLowerCase();
+    const addr = match[2].trim();
+    const port = match[3].trim();
+
+    if (proto !== 'udp') continue;
+    if (!isPrivateLanIpv4(addr)) continue;
+
+    const portNum = Number(port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) continue;
+
+    const entry = `${addr}:${port}`;
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    found.push({ entry, ip: addr });
   }
 
-  return sections;
+  found.sort((a, b) => ipPriorityRank(a.ip) - ipPriorityRank(b.ip));
+  return found.map((item) => item.entry);
 }
 
-function filterHostCandidates(lines: string[]): string[] {
-  const candidateLines = lines.filter((l) => l.startsWith('a=candidate:'));
-  if (candidateLines.length === 0) return lines;
+/**
+ * Detects whether the SDP only has masked `.local` mDNS candidates (e.g. before
+ * camera/mic permission is granted in Chrome Android).
+ */
+export function hasOnlyMdnsCandidates(sdp: string): boolean {
+  const ipv4 = extractHostCandidates(sdp);
+  if (ipv4.length > 0) return false;
+  return /^a=candidate:[^\r\n]+\.local\s+\d+\s+typ host/im.test(sdp);
+}
 
-  // Keep ONLY local LAN host candidates (drop srflx / relay / prflx)
-  const hostCandidates = candidateLines.filter((l) => /\styp host(\s|$)/.test(l));
+function normalizeFingerprintHex(raw: string): string {
+  const hex = raw.replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+  if (hex.length !== 64) {
+    throw new Error('Fingerprint SHA-256 tidak valid (harus 64 karakter hex).');
+  }
+  return hex;
+}
 
-  // Extract address & protocol for smart prioritization
-  const parseCand = (line: string) => {
-    const parts = line.split(/\s+/);
-    const proto = (parts[2] || '').toLowerCase();
-    const addr = parts[4] || '';
-    return { line, proto, addr };
+function formatFingerprintColons(hex64: string): string {
+  const clean = normalizeFingerprintHex(hex64);
+  return clean.match(/.{2}/g)!.join(':');
+}
+
+/**
+ * Checks quickly whether a scanned QR string matches the minimal pipe format
+ * (`o|ufrag|pwd|fingerprint|ip:port` or `a|ufrag|pwd|fingerprint|ip:port`).
+ */
+export function detectMinimalSdpType(rawInput: string): 'offer' | 'answer' | null {
+  const trimmed = rawInput.trim();
+  if (/^o\|[^|\s]+\|[^|\s]+\|[a-fA-F0-9:]+\|/i.test(trimmed)) return 'offer';
+  if (/^a\|[^|\s]+\|[^|\s]+\|[a-fA-F0-9:]+\|/i.test(trimmed)) return 'answer';
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Partial<PairingPacket>;
+      if (parsed.type === 'offer' || parsed.type === 'answer') return parsed.type;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts ONLY the 5 essential LAN WebRTC parameters into an ultra-short
+ * pipe-delimited token (< 180 chars, typically ~115 chars) so the QR Code
+ * uses huge, sparse modules readable in ~0.2 seconds:
+ *
+ *   t|u|p|f|c
+ *   - t: 'o' (offer) | 'a' (answer)
+ *   - u: a=ice-ufrag
+ *   - p: a=ice-pwd
+ *   - f: a=fingerprint:sha-256 (64-char hex without colons)
+ *   - c: comma-separated local IPv4 host candidates (192.168.x.x:port / 10.x.x.x:port)
+ */
+export function packMinimalSDP(desc: RTCSessionDescriptionInit): string {
+  if (!desc?.sdp || (desc.type !== 'offer' && desc.type !== 'answer')) {
+    throw new Error('SDP tidak valid untuk dipadatkan.');
+  }
+
+  const t: 'o' | 'a' = desc.type === 'offer' ? 'o' : 'a';
+  const uMatch = /^a=ice-ufrag:([^\r\n\s]+)/m.exec(desc.sdp);
+  const pMatch = /^a=ice-pwd:([^\r\n\s]+)/m.exec(desc.sdp);
+  const fMatch = /^a=fingerprint:sha-256\s+([a-fA-F0-9:]+)/m.exec(desc.sdp);
+
+  if (!uMatch || !pMatch || !fMatch) {
+    throw new Error('Field ICE ufrag/pwd atau fingerprint SHA-256 tidak ditemukan di SDP.');
+  }
+
+  const u = uMatch[1].trim();
+  const p = pMatch[1].trim();
+  const f = normalizeFingerprintHex(fMatch[1]);
+
+  // Keep up to 2 local private IPv4 UDP host candidates to stay well under 180 chars
+  const c = extractHostCandidates(desc.sdp).slice(0, 2);
+
+  return `${t}|${u}|${p}|${f}|${c.join(',')}`;
+}
+
+interface CodecHint {
+  audioMid: string;
+  videoMid: string;
+  opusPt: string;
+  vp8Pt: string;
+  h264Pt: string | null;
+  h264Fmtp: string;
+}
+
+function readLocalCodecHint(localSdp?: string): CodecHint {
+  const defaults: CodecHint = {
+    audioMid: '0',
+    videoMid: '1',
+    opusPt: '111',
+    vp8Pt: '96',
+    h264Pt: '102',
+    h264Fmtp: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f',
   };
+  if (!localSdp) return defaults;
 
-  const parsed = hostCandidates.map(parseCand);
+  const bundleMatch = /^a=group:BUNDLE\s+(\S+)\s+(\S+)/m.exec(localSdp);
+  const audioMid = bundleMatch?.[1] || defaults.audioMid;
+  const videoMid = bundleMatch?.[2] || defaults.videoMid;
 
-  const privateUdpIpv4 = parsed.filter(
-    (c) => c.proto === 'udp' && PRIVATE_IPV4_RE.test(c.addr)
-  );
-  const anyUdpIpv4 = parsed.filter(
-    (c) => c.proto === 'udp' && ANY_IPV4_RE.test(c.addr)
-  );
-  const anyUdp = parsed.filter((c) => c.proto === 'udp');
+  const opusMatch = /^a=rtpmap:(\d+)\s+opus\/48000\/2/im.exec(localSdp);
+  const vp8Match = /^a=rtpmap:(\d+)\s+VP8\/90000/im.exec(localSdp);
 
-  let keptSet: Set<string>;
-  if (privateUdpIpv4.length > 0) {
-    // Best case: concrete 192.168.x.x / 10.x.x.x / 172.16-31.x.x UDP host candidates
-    keptSet = new Set(privateUdpIpv4.slice(0, 2).map((c) => c.line));
-  } else if (anyUdpIpv4.length > 0) {
-    keptSet = new Set(anyUdpIpv4.slice(0, 2).map((c) => c.line));
-  } else if (anyUdp.length > 0) {
-    // Fallback to mDNS .local / IPv6 UDP host candidates if IPv4 masked
-    keptSet = new Set(anyUdp.slice(0, 2).map((c) => c.line));
-  } else {
-    keptSet = new Set(hostCandidates.slice(0, 2));
-  }
-
-  return lines.filter((line) => {
-    if (!line.startsWith('a=candidate:')) return true;
-    return keptSet.has(line);
-  });
-}
-
-function slimMediaSection(section: MediaSection): string[] {
-  if (section.kind !== 'audio' && section.kind !== 'video') {
-    return section.lines;
-  }
-
-  const linesWithFilteredIce = filterHostCandidates(section.lines);
-  const mLine = linesWithFilteredIce[0];
-  const mParts = mLine.split(/\s+/);
-  if (mParts.length < 4) return linesWithFilteredIce;
-
-  const originalPts = mParts.slice(3);
-  const rtpmap = new Map<string, string>();
-  const fmtp = new Map<string, string>();
-
-  for (const line of linesWithFilteredIce) {
-    const rtpMatch = /^a=rtpmap:(\d+)\s+([^\s]+)/i.exec(line);
-    if (rtpMatch) {
-      rtpmap.set(rtpMatch[1], rtpMatch[2].toLowerCase());
+  // Locate a matching H264 payload type only if present in the local offer
+  let h264Pt: string | null = null;
+  let h264Fmtp = defaults.h264Fmtp;
+  const h264Matches = [...localSdp.matchAll(/^a=rtpmap:(\d+)\s+H264\/90000/gim)];
+  for (const hm of h264Matches) {
+    const pt = hm[1];
+    const fmtpRe = new RegExp(`^a=fmtp:${pt}\\s+([^\\r\\n]+)`, 'im');
+    const fm = fmtpRe.exec(localSdp);
+    const params = fm?.[1]?.trim() || '';
+    if (params.includes('packetization-mode=1') && /42[0e]01f/i.test(params)) {
+      h264Pt = pt;
+      h264Fmtp = params;
+      break;
     }
-    const fmtpMatch = /^a=fmtp:(\d+)\s+(.+)$/i.exec(line);
-    if (fmtpMatch) {
-      fmtp.set(fmtpMatch[1], fmtpMatch[2].toLowerCase());
+    if (!h264Pt && params.includes('packetization-mode=1')) {
+      h264Pt = pt;
+      h264Fmtp = params;
     }
   }
 
-  const keptPts: string[] = [];
-
-  if (section.kind === 'audio') {
-    // Prefer primary Opus 48kHz stereo; fallback to PCMU/PCMA or first payload
-    const opusPt = originalPts.find((pt) => rtpmap.get(pt)?.startsWith('opus/'));
-    if (opusPt) keptPts.push(opusPt);
-    if (keptPts.length === 0) {
-      const pcmu = originalPts.find(
-        (pt) => rtpmap.get(pt)?.startsWith('pcmu/') || rtpmap.get(pt)?.startsWith('pcma/')
-      );
-      if (pcmu) keptPts.push(pcmu);
-    }
-    if (keptPts.length === 0 && originalPts[0]) {
-      keptPts.push(originalPts[0]);
-    }
-  } else if (section.kind === 'video') {
-    // Keep 1 primary video codec (VP8 is universal across Android/Chrome/Safari/Firefox;
-    // falls back to constrained-baseline H264 if VP8 isn't present) to make QR modules large & crisp.
-    const vp8Pt = originalPts.find((pt) => rtpmap.get(pt)?.startsWith('vp8/'));
-    if (vp8Pt) {
-      keptPts.push(vp8Pt);
-    } else {
-      const h264Pts = originalPts.filter((pt) => rtpmap.get(pt)?.startsWith('h264/'));
-      const h264Baseline =
-        h264Pts.find((pt) => {
-          const params = fmtp.get(pt) || '';
-          return params.includes('42e01f') && params.includes('packetization-mode=1');
-        }) ??
-        h264Pts.find((pt) => (fmtp.get(pt) || '').includes('packetization-mode=1')) ??
-        h264Pts[0];
-      if (h264Baseline) keptPts.push(h264Baseline);
-    }
-
-    if (keptPts.length === 0 && originalPts[0]) {
-      keptPts.push(originalPts[0]);
-    }
-  }
-
-  const keptPtSet = new Set(keptPts);
-
-  // Identify secondary RTX SSRCs from `a=ssrc-group:FID <primary> <rtx>` so removing RTX
-  // leaves a strictly valid JSEP SDP without orphaned RTX SSRC lines.
-  const droppedSsrcs = new Set<string>();
-  for (const line of linesWithFilteredIce) {
-    const fidMatch = /^a=ssrc-group:FID\s+(\d+)\s+(\d+)/i.exec(line);
-    if (fidMatch) {
-      droppedSsrcs.add(fidMatch[2]);
-    }
-  }
-
-  const rebuiltMLine = `${mParts[0]} ${mParts[1]} ${mParts[2]} ${keptPts.join(' ')}`;
-  const output: string[] = [rebuiltMLine];
-
-  // Keep only strictly essential RTP header extensions (mid + orientation) for compact QR
-  const keepExtmap = (line: string): boolean => {
-    return line.includes('sdes:mid') || line.includes('video-orientation');
+  return {
+    audioMid,
+    videoMid,
+    opusPt: opusMatch?.[1] || defaults.opusPt,
+    vp8Pt: vp8Match?.[1] || defaults.vp8Pt,
+    h264Pt,
+    h264Fmtp,
   };
-
-  for (let i = 1; i < linesWithFilteredIce.length; i++) {
-    let line = linesWithFilteredIce[i];
-
-    // Strip optional candidate tail metadata (generation/network-id/network-cost)
-    if (line.startsWith('a=candidate:')) {
-      line = line
-        .replace(/\s+generation\s+\d+/g, '')
-        .replace(/\s+network-id\s+\d+/g, '')
-        .replace(/\s+network-cost\s+\d+/g, '');
-      output.push(line);
-      continue;
-    }
-
-    // Drop RTX FID group since RTX codecs are stripped
-    if (line.startsWith('a=ssrc-group:FID ')) {
-      continue;
-    }
-
-    // Drop orphaned RTX SSRC lines and redundant legacy mslabel/label duplicates
-    const ssrcMatch = /^a=ssrc:(\d+)\s+([^\s:]+)/.exec(line);
-    if (ssrcMatch) {
-      if (droppedSsrcs.has(ssrcMatch[1])) continue;
-      if (ssrcMatch[2] === 'mslabel' || ssrcMatch[2] === 'label') continue;
-    }
-
-    // Filter payload-specific attribute lines
-    const ptAttrMatch = /^a=(rtpmap|fmtp|rtcp-fb):(\d+)(\s|$)/.exec(line);
-    if (ptAttrMatch) {
-      const attrName = ptAttrMatch[1];
-      const pt = ptAttrMatch[2];
-      if (!keptPtSet.has(pt)) continue;
-      // Keep only essential packet-loss recovery (nack / pli) for crisp low-latency LAN video
-      if (attrName === 'rtcp-fb' && !line.includes(' nack')) {
-        continue;
-      }
-      output.push(line);
-      continue;
-    }
-
-    // Filter non-essential RTP extmaps
-    if (line.startsWith('a=extmap:')) {
-      if (!keepExtmap(line)) continue;
-      output.push(line);
-      continue;
-    }
-
-    // Drop non-essential trickle/extmap-allow-mixed lines (we wait for full ICE gathering)
-    if (line === 'a=ice-options:trickle' || line === 'a=extmap-allow-mixed') {
-      continue;
-    }
-
-    output.push(line);
-  }
-
-  return output;
 }
 
 /**
- * Strips non-local ICE candidates (retaining only LAN `host` / 192.168.x.x) and
- * reduces audio/video sections to primary codecs (Opus + VP8/H264) for ultra-clean QR codes.
+ * Reconstructs a valid Unified-Plan bundled WebRTC SDP (`m=audio` Opus +
+ * `m=video` VP8/H264, `a=setup:actpass`/`active`, and `a=candidate` lines)
+ * from a short pipe-delimited token (`o|ufrag|pwd|fingerprint|192.168.1.10:54321`).
+ *
+ * When unpacking an Answer (`a|...`), passing the Host's `localDescription.sdp`
+ * as `localSdpHint` aligns dynamic RTP payload types automatically across all
+ * Android Chrome / WebView builds.
  */
-export function filterLocalSdp(rawSdp: string): string {
-  const sections = splitSdpSections(rawSdp);
-  const resultLines: string[] = [];
-
-  for (const section of sections) {
-    if (section.kind === 'session') {
-      for (const line of section.lines) {
-        if (line === 'a=extmap-allow-mixed') continue;
-        resultLines.push(line);
-      }
-    } else {
-      resultLines.push(...slimMediaSection(section));
-    }
-  }
-
-  return resultLines.join('\r\n') + '\r\n';
-}
-
-// Lossless boilerplate prefix tokens (single ASCII control/rare markers replaced before LZ-String)
-const SDP_TOKENS: ReadonlyArray<readonly [string, string]> = [
-  ['~F', 'a=fingerprint:sha-256 '],
-  ['~C', 'a=candidate:'],
-  ['~U', 'a=ice-ufrag:'],
-  ['~P', 'a=ice-pwd:'],
-  ['~M', 'a=rtpmap:'],
-  ['~R', 'a=rtcp-fb:'],
-  ['~T', 'a=fmtp:'],
-  ['~S', 'a=ssrc:'],
-  ['~I', 'a=msid:'],
-  ['~D', 'UDP/TLS/RTP/SAVPF '],
-  ['~0', 'a=rtcp:9 IN IP4 0.0.0.0'],
-  ['~X', 'a=rtcp-mux'],
-  ['~Z', 'a=rtcp-rsize'],
-  ['~B', 'a=sendrecv'],
-  ['~G', 'a=setup:'],
-  ['~H', ' typ host'],
-  ['~E', 'a=extmap:'],
-  ['~O', 'urn:3gpp:video-orientation'],
-  ['~N', 'urn:ietf:params:rtp-hdrext:sdes:mid'],
-  ['~W', 'a=msid-semantic: WMS '],
-];
-
-function stripFpColons(hexWithColons: string): string {
-  return hexWithColons.replace(/:/g, '');
-}
-
-function restoreFpColons(compactHex: string): string {
-  if (compactHex.includes(':')) return compactHex;
-  return compactHex.match(/.{1,2}/g)?.join(':') ?? compactHex;
-}
-
-/**
- * Losslessly deduplicates repeated lines across bundled audio/video sections
- * (e.g. identical SHA-256 fingerprint, ice-ufrag, ice-pwd, setup) and replaces
- * verbose SDP keywords before LZ-String compression to dramatically enlarge QR modules.
- */
-function packSlimSdp(slimSdp: string): string {
-  const lines = slimSdp
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .filter(Boolean);
-
-  const seenLineIndex = new Map<string, number>();
-  const packed: string[] = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
-
-    // Deduplicate long repeated lines verbatim (e.g. fingerprint, ice-ufrag, ice-pwd, candidate)
-    const prevIdx = seenLineIndex.get(line);
-    if (prevIdx !== undefined && line.length >= 10) {
-      packed.push(`=${prevIdx.toString(36)}`);
-      continue;
-    }
-    seenLineIndex.set(line, i);
-
-    // Strip colons inside SHA-256 fingerprint hex (saves 31 bytes of entropy)
-    if (line.startsWith('a=fingerprint:sha-256 ')) {
-      line = 'a=fingerprint:sha-256 ' + stripFpColons(line.slice('a=fingerprint:sha-256 '.length));
-    }
-
-    for (const [tok, full] of SDP_TOKENS) {
-      if (line.includes(full)) {
-        line = line.split(full).join(tok);
-      }
-    }
-    packed.push(line);
-  }
-
-  return `!${packed.join('\n')}`;
-}
-
-function unpackSlimSdp(packedPayload: string): string {
-  if (!packedPayload.startsWith('!')) {
-    return packedPayload.endsWith('\r\n')
-      ? packedPayload
-      : packedPayload.replace(/\r?\n/g, '\r\n') + '\r\n';
-  }
-
-  const rawLines = packedPayload.slice(1).split('\n');
-  const restored: string[] = [];
-
-  for (const item of rawLines) {
-    if (item.startsWith('=')) {
-      const refIdx = parseInt(item.slice(1), 36);
-      const refLine = restored[refIdx];
-      if (!refLine) {
-        throw new Error('Referensi baris SDP rusak.');
-      }
-      restored.push(refLine);
-      continue;
-    }
-
-    let line = item;
-    for (const [tok, full] of SDP_TOKENS) {
-      if (line.includes(tok)) {
-        line = line.split(tok).join(full);
-      }
-    }
-
-    if (line.startsWith('a=fingerprint:sha-256 ')) {
-      line =
-        'a=fingerprint:sha-256 ' +
-        restoreFpColons(line.slice('a=fingerprint:sha-256 '.length));
-    }
-
-    restored.push(line);
-  }
-
-  return restored.join('\r\n') + '\r\n';
-}
-
-/**
- * Compresses an RTCSessionDescriptionInit into a compact URI/QR-safe string
- * using local LAN SDP filtering + lossless line deduplication + LZString.compressToEncodedURIComponent.
- */
-export function compressSDP(sdpObject: RTCSessionDescriptionInit): string {
-  if (!sdpObject?.sdp || (sdpObject.type !== 'offer' && sdpObject.type !== 'answer')) {
-    throw new Error('SDP tidak valid untuk dikompresi.');
-  }
-  const slimmed = filterLocalSdp(sdpObject.sdp);
-  const packed = packSlimSdp(slimmed);
-  const compressed = LZString.compressToEncodedURIComponent(packed);
-  const prefix = sdpObject.type === 'offer' ? PREFIX_OFFER : PREFIX_ANSWER;
-  return `${prefix}${compressed}`;
-}
-
-/**
- * Decompresses a VC421 LZ-String pairing token (or raw JSON SDP fallback)
- * back into a valid RTCSessionDescriptionInit packet.
- */
-export function decompressSDP(rawInput: string): PairingPacket {
-  const cleaned = rawInput.trim().replace(/\s+/g, '');
+export function unpackMinimalSDP(shortStr: string, localSdpHint?: string): PairingPacket {
+  const cleaned = shortStr.trim();
   if (!cleaned) {
-    throw new Error('Kode SDP kosong.');
+    throw new Error('Kode pairing kosong.');
   }
 
-  if (cleaned.startsWith(PREFIX_OFFER) || cleaned.startsWith(PREFIX_ANSWER)) {
-    const type = cleaned.startsWith(PREFIX_OFFER) ? 'offer' : 'answer';
-    const body = cleaned.slice(PREFIX_OFFER.length);
-    const inflated = LZString.decompressFromEncodedURIComponent(body);
-    if (inflated) {
-      const sdp = inflated.startsWith('!') ? unpackSlimSdp(inflated) : inflated;
-      if (sdp.startsWith('v=0')) {
-        return { type, sdp };
-      }
-    }
-    throw new Error(
-      'Kode SDP tidak valid atau terpotong. Scan ulang QR atau salin kode lengkap.'
-    );
-  }
-
-  // Fallback for raw LZString JSON packet or plain JSON SDP
-  try {
-    const maybeJson = LZString.decompressFromEncodedURIComponent(cleaned);
-    if (maybeJson) {
-      const parsed = JSON.parse(maybeJson) as Partial<PairingPacket>;
+  // Plain JSON SDP fallback if operator manually pastes full JSON
+  if (cleaned.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(cleaned) as Partial<PairingPacket>;
       if ((parsed.type === 'offer' || parsed.type === 'answer') && typeof parsed.sdp === 'string') {
         return { type: parsed.type, sdp: parsed.sdp };
       }
+    } catch {
+      // fall through to validation error
     }
-  } catch {
-    // ignore
   }
 
-  try {
-    const parsed = JSON.parse(rawInput.trim()) as Partial<PairingPacket>;
-    if ((parsed.type === 'offer' || parsed.type === 'answer') && typeof parsed.sdp === 'string') {
-      return { type: parsed.type, sdp: parsed.sdp };
-    }
-  } catch {
-    // ignore
+  const compact = cleaned.replace(/\s+/g, '');
+  const parts = compact.split('|');
+  if (parts.length < 5) {
+    throw new Error(
+      'Format kode tidak valid. Gunakan format ringkas o|ufrag|pwd|fp|ip:port atau a|...'
+    );
   }
 
-  throw new Error('Format kode tidak dikenali. Harus diawali VC421:O: atau VC421:A:.');
+  const rawType = parts[0].toLowerCase();
+  if (rawType !== 'o' && rawType !== 'a') {
+    throw new Error('Tipe kode harus diawali "o|" (Offer) atau "a|" (Answer).');
+  }
+
+  const type: 'offer' | 'answer' = rawType === 'o' ? 'offer' : 'answer';
+  const ufrag = parts[1];
+  const pwd = parts[2];
+  const fpColons = formatFingerprintColons(parts[3]);
+  const rawCands = parts
+    .slice(4)
+    .join(',')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (!ufrag || !pwd) {
+    throw new Error('ICE ufrag atau ice-pwd kosong pada kode pairing.');
+  }
+
+  const validCandidates: Array<{ ip: string; port: string }> = [];
+  for (const item of rawCands) {
+    const m = IPV4_PORT_RE.exec(item);
+    if (!m) continue;
+    const ip = m[1];
+    const port = m[2];
+    const portNum = Number(port);
+    if (portNum < 1 || portNum > 65535) continue;
+    if (ip.includes(':') || ip.toLowerCase().endsWith('.local')) continue;
+    validCandidates.push({ ip, port });
+  }
+
+  if (validCandidates.length === 0) {
+    throw new Error(
+      'Kode tidak memiliki IP LAN lokal (192.168.x.x / 10.x.x.x). Pastikan izin kamera/mikrofon aktif dan kedua perangkat tersambung ke Wi-Fi AP lokal.'
+    );
+  }
+
+  const primaryIp = validCandidates[0].ip;
+  const setupRole = type === 'offer' ? 'actpass' : 'active';
+  const hint = type === 'answer' ? readLocalCodecHint(localSdpHint) : readLocalCodecHint();
+
+  const candidateLines = validCandidates.map(
+    (c, idx) =>
+      `a=candidate:${idx + 1} 1 udp ${2122260223 - idx * 100} ${c.ip} ${c.port} typ host`
+  );
+
+  // On Answer with a localSdpHint, keep strictly codecs offered by Host at matching PT
+  const includeH264 =
+    type === 'offer'
+      ? true
+      : localSdpHint
+        ? hint.h264Pt !== null && hint.h264Pt !== hint.vp8Pt
+        : true;
+
+  const videoPts =
+    includeH264 && hint.h264Pt ? `${hint.vp8Pt} ${hint.h264Pt}` : hint.vp8Pt;
+
+  const videoCodecLines = [
+    `a=rtpmap:${hint.vp8Pt} VP8/90000`,
+    `a=rtcp-fb:${hint.vp8Pt} nack`,
+    `a=rtcp-fb:${hint.vp8Pt} nack pli`,
+  ];
+
+  if (includeH264 && hint.h264Pt) {
+    videoCodecLines.push(
+      `a=rtpmap:${hint.h264Pt} H264/90000`,
+      `a=fmtp:${hint.h264Pt} ${hint.h264Fmtp}`,
+      `a=rtcp-fb:${hint.h264Pt} nack`,
+      `a=rtcp-fb:${hint.h264Pt} nack pli`
+    );
+  }
+
+  const sdpLines = [
+    'v=0',
+    'o=- 4210000000000000001 2 IN IP4 127.0.0.1',
+    's=-',
+    't=0 0',
+    `a=group:BUNDLE ${hint.audioMid} ${hint.videoMid}`,
+    'a=msid-semantic: WMS *',
+    // Audio Section (Opus 48kHz stereo)
+    `m=audio 9 UDP/TLS/RTP/SAVPF ${hint.opusPt}`,
+    `c=IN IP4 ${primaryIp}`,
+    'a=rtcp:9 IN IP4 0.0.0.0',
+    ...candidateLines,
+    'a=end-of-candidates',
+    `a=ice-ufrag:${ufrag}`,
+    `a=ice-pwd:${pwd}`,
+    `a=fingerprint:sha-256 ${fpColons}`,
+    `a=setup:${setupRole}`,
+    `a=mid:${hint.audioMid}`,
+    'a=sendrecv',
+    'a=rtcp-mux',
+    `a=rtpmap:${hint.opusPt} opus/48000/2`,
+    `a=fmtp:${hint.opusPt} minptime=10;useinbandfec=1`,
+    // Video Section (VP8 + H264)
+    `m=video 9 UDP/TLS/RTP/SAVPF ${videoPts}`,
+    `c=IN IP4 ${primaryIp}`,
+    'a=rtcp:9 IN IP4 0.0.0.0',
+    ...candidateLines,
+    'a=end-of-candidates',
+    `a=ice-ufrag:${ufrag}`,
+    `a=ice-pwd:${pwd}`,
+    `a=fingerprint:sha-256 ${fpColons}`,
+    `a=setup:${setupRole}`,
+    `a=mid:${hint.videoMid}`,
+    'a=sendrecv',
+    'a=rtcp-mux',
+    'a=rtcp-rsize',
+    ...videoCodecLines,
+  ];
+
+  return {
+    type,
+    sdp: `${sdpLines.join('\r\n')}\r\n`,
+  };
 }
 
-// Keep semantic aliases used across hook imports
-export const encodePairingPacket = compressSDP;
-export const decodePairingPacket = decompressSDP;
-
-/**
- * Extracts local LAN host candidate addresses (IPv4 192.168.x.x prioritized first).
- */
-export function extractHostCandidates(sdp: string): string[] {
-  const privateIpv4: string[] = [];
-  const otherIpv4: string[] = [];
-  const other: string[] = [];
-  const seen = new Set<string>();
-  const regex = /^a=candidate:\S+\s+\d+\s+\S+\s+\d+\s+(\S+)\s+(\d+)\s+typ host/gm;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(sdp)) !== null) {
-    const addr = match[1];
-    const port = match[2];
-    const key = `${addr}:${port}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (PRIVATE_IPV4_RE.test(addr)) {
-      privateIpv4.push(key);
-    } else if (ANY_IPV4_RE.test(addr)) {
-      otherIpv4.push(key);
-    } else {
-      other.push(key);
-    }
-  }
-  return [...privateIpv4, ...otherIpv4, ...other];
+export function parseMinimalSdpFields(shortStr: string): MinimalSdpFields | null {
+  const parts = shortStr.trim().replace(/\s+/g, '').split('|');
+  if (parts.length < 5) return null;
+  const t = parts[0].toLowerCase();
+  if (t !== 'o' && t !== 'a') return null;
+  return {
+    t,
+    u: parts[1],
+    p: parts[2],
+    f: parts[3],
+    c: parts
+      .slice(4)
+      .join(',')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  };
 }
