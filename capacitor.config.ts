@@ -30,7 +30,7 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'http',
     cleartext: true,
-    allowNavigation: ['127.0.0.1', 'localhost', '192.168.*', '10.*'],
+    allowNavigation: ['127.0.0.1', 'localhost', '192.168.*', '10.*', '172.*'],
   },
   android: {
     allowMixedContent: true,

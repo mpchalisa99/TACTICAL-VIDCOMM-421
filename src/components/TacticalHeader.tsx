@@ -4,6 +4,7 @@ import type { LinkStatus } from '../hooks/useTacticalVidcomm';
 
 interface TacticalHeaderProps {
   linkStatus: LinkStatus;
+  isScanning?: boolean;
   wibTime: string;
   batteryLevel: number;
   batteryCharging: boolean;
@@ -104,6 +105,7 @@ export const MiniBatteryIcon: React.FC<{
 
 export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
   linkStatus,
+  isScanning = false,
   wibTime,
   batteryLevel,
   batteryCharging,
@@ -113,7 +115,9 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
 
   const statusText = isActive
     ? 'LINK ACTIVE • LAN P2P'
-    : 'STANDBY • MENCARI KABIN LAWAN';
+    : isScanning
+      ? 'MEMINDAI JARINGAN LOKAL...'
+      : 'STANDBY • MENCARI KABIN LAWAN';
 
   const dotClass = isActive
     ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'

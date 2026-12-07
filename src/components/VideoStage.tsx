@@ -8,6 +8,7 @@ import {
   MicOff,
   Minimize2,
   PictureInPicture2,
+  RefreshCw,
   SlidersHorizontal,
   VideoOff,
   Volume2,
@@ -17,6 +18,8 @@ import type {
   FacingMode,
   LinkStats,
   LinkStatus,
+  RefreshConnectionOptions,
+  ScanProgress,
   VideoLayoutMode,
 } from '../hooks/useTacticalVidcomm';
 import { StandbyOverlay, TacticalCornerFrame } from './StandbyOverlay';
@@ -110,7 +113,12 @@ interface VideoStageProps {
   hostAddress: string;
   hostDisplay: string;
   activeWsUrl: string;
-  onHostAddressChange: (address: string) => void;
+  localIp: string | null;
+  isDetectingIp: boolean;
+  isScanningSubnet: boolean;
+  scanProgress: ScanProgress | null;
+  isRefreshing: boolean;
+  discoveredHost: string | null;
   layoutMode: VideoLayoutMode;
   onLayoutModeChange: (mode: VideoLayoutMode) => void;
   linkStatus: LinkStatus;
@@ -126,7 +134,7 @@ interface VideoStageProps {
   isSwapped: boolean;
   onToggleSwap: () => void;
   onRetryLocalMedia: () => Promise<void>;
-  onForceReconnect: () => void;
+  onRefreshConnection: (options?: RefreshConnectionOptions) => Promise<void>;
   onOpenSettings: () => void;
   showFrameToggle: boolean;
   ruggedFrameEnabled: boolean;
@@ -139,7 +147,12 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   hostAddress,
   hostDisplay,
   activeWsUrl,
-  onHostAddressChange,
+  localIp,
+  isDetectingIp,
+  isScanningSubnet,
+  scanProgress,
+  isRefreshing,
+  discoveredHost,
   layoutMode,
   onLayoutModeChange,
   linkStatus,
@@ -155,7 +168,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   isSwapped,
   onToggleSwap,
   onRetryLocalMedia,
-  onForceReconnect,
+  onRefreshConnection,
   onOpenSettings,
   showFrameToggle,
   ruggedFrameEnabled,
@@ -172,13 +185,19 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     setAudioUnlockSignal((n) => n + 1);
   }, []);
 
-  const hostIpOnly = hostDisplay.split(':')[0] || '192.168.1.10';
+  const hostIpOnly = (discoveredHost || hostDisplay).split(':')[0] || 'LAN';
   const remoteCallsign =
-    role === 'host' ? 'CABIN FDC (192.168.1.20)' : `COMMAND POST (${hostIpOnly})`;
+    role === 'host'
+      ? 'CABIN FDC (LAN)'
+      : discoveredHost || hostAddress
+        ? `COMMAND POST (${hostIpOnly})`
+        : 'COMMAND POST (AUTO-SCAN)';
   const localCallsign =
     role === 'host' ? 'COMMAND POST (LOKAL)' : 'CABIN FDC (LOKAL)';
   const localFullCallsign =
-    role === 'host' ? `COMMAND POST (${hostIpOnly})` : 'CABIN FDC (192.168.1.20)';
+    role === 'host'
+      ? `COMMAND POST (${localIp || 'HOST'})`
+      : `CABIN FDC (${localIp || 'CLIENT'})`;
 
   const hasLocalVideo = Boolean(
     localStream &&
@@ -300,6 +319,18 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
       <button
         type="button"
+        onClick={() => void onRefreshConnection({ clearSavedIp: role === 'client' })}
+        title="Refresh Koneksi & Pindai Ulang Jaringan LAN"
+        aria-label="Refresh koneksi jaringan lokal"
+        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-slate-950/80 border border-emerald-500/40 hover:border-emerald-300 text-emerald-300 hover:text-emerald-200 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+      >
+        <RefreshCw
+          className={`w-3.5 h-3.5 ${isRefreshing || isScanningSubnet ? 'animate-spin' : ''}`}
+        />
+      </button>
+
+      <button
+        type="button"
         onClick={() => onLayoutModeChange(layoutMode === 'pip' ? 'split' : 'pip')}
         title={
           layoutMode === 'pip'
@@ -354,11 +385,16 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     role,
     onRoleChange,
     hostAddress,
-    onHostAddressChange,
     activeWsUrl,
     linkStatus,
     wsConnected,
-    onForceReconnect,
+    localIp,
+    isDetectingIp,
+    isScanningSubnet,
+    scanProgress,
+    isRefreshing,
+    discoveredHost,
+    onRefreshConnection,
   };
 
   return (

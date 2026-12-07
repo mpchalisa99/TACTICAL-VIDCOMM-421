@@ -1,4 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_SIGNALING_PORT,
+  detectLocalIP,
+  isMixedContentBlockedWs,
+  isPrivateLanIpv4,
+  normalizeHostPort,
+  probeBatchForFirstOpen,
+  scanForLanHost,
+  type ScanProgress,
+} from '../utils/lanDiscovery';
+
+export type { ScanProgress };
 
 export type CabinRole = 'host' | 'client';
 export type FacingMode = 'user' | 'environment';
@@ -46,7 +58,7 @@ declare global {
 
 /** Local embedded WebSocket server inside the Command Post (HOST) Android APK */
 export const HOST_LOCAL_ADDRESS = '127.0.0.1:8080';
-/** Default LAN IP of the Command Post tablet contacted by Cabin FDC (CLIENT) */
+/** Fallback default display address before a LAN Host is discovered */
 export const DEFAULT_HOST_ADDRESS = '192.168.1.10:8080';
 
 const STORAGE_ROLE_KEY = 'vidcomm421.role';
@@ -60,7 +72,7 @@ const CAMERA_RETRY_DELAY_MS = 360;
 
 /**
  * Pure offline LAN P2P RTCPeerConnection configuration:
- * zero STUN / TURN internet servers — strictly local Host ICE candidates (192.168.1.x).
+ * zero STUN / TURN internet servers — strictly local Host ICE candidates.
  */
 const OFFLINE_RTC_CONFIG: RTCConfiguration = {
   iceServers: [],
@@ -89,7 +101,7 @@ function readStoredHostAddress(): string {
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_HOST_ADDRESS;
+  return '';
 }
 
 function readStoredLayout(): VideoLayoutMode {
@@ -107,31 +119,12 @@ export function formatAddressDisplay(rawAddress: string): string {
   return cleaned || DEFAULT_HOST_ADDRESS;
 }
 
-function buildWebSocketUrl(rawAddress: string): string {
-  const cleaned = rawAddress.trim().replace(/\/+$/, '');
-  if (!cleaned) return `ws://${DEFAULT_HOST_ADDRESS}`;
-  if (/^wss?:\/\//i.test(cleaned)) return cleaned;
-  return `ws://${cleaned}`;
-}
-
-/**
- * Determines the active WebSocket endpoint based on station role:
- * - COMMAND POST (HOST) -> `ws://127.0.0.1:8080` (embedded server inside APK)
- * - CABIN FDC (CLIENT)  -> `ws://<hostAddress>` (default `ws://192.168.1.10:8080`)
- */
 export function resolveActiveWsUrl(role: CabinRole, clientHostAddress: string): string {
   if (role === 'host') {
     return `ws://${HOST_LOCAL_ADDRESS}`;
   }
-  return buildWebSocketUrl(clientHostAddress);
-}
-
-function isMixedContentBlockedUrl(targetUrl: string): boolean {
-  if (typeof window === 'undefined') return false;
-  const isHttpsPage = window.location.protocol === 'https:';
-  const isInsecureWs = targetUrl.toLowerCase().startsWith('ws://');
-  const isLoopback = /^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(targetUrl);
-  return isHttpsPage && isInsecureWs && !isLoopback;
+  const norm = normalizeHostPort(clientHostAddress, DEFAULT_SIGNALING_PORT);
+  return norm ? `ws://${norm.address}` : `ws://${DEFAULT_HOST_ADDRESS}`;
 }
 
 function createPeerId(): string {
@@ -143,16 +136,35 @@ export interface LinkStats {
   latencyMs: number | null;
 }
 
+export interface RefreshConnectionOptions {
+  /** Clear cached Host IP from localStorage so scanner discovers fresh Host on current Wi-Fi */
+  clearSavedIp?: boolean;
+  /** Optional explicit IP[:port] typed by operator — saved and tried immediately */
+  manualHost?: string;
+}
+
 export interface UseTacticalVidcommResult {
   role: CabinRole;
   setRole: (role: CabinRole) => void;
-  /** Editable Host LAN IP:port used when role is 'client' (default 192.168.1.10:8080) */
+  /** Stored/discovered Host LAN IP:port (empty string if cache cleared awaiting scan) */
   hostAddress: string;
   setHostAddress: (address: string) => void;
   /** Clean host IP:port display string for client target */
   hostDisplay: string;
-  /** Active WebSocket URL (`ws://127.0.0.1:8080` for host, `ws://<hostAddress>` for client) */
+  /** Active WebSocket URL (`ws://127.0.0.1:8080` for host, `ws://<host>` for client) */
   activeWsUrl: string;
+  /** Detected private IPv4 address of THIS device (e.g. `10.212.172.183` / `192.168.43.105`) */
+  localIp: string | null;
+  /** True while `detectLocalIP()` is running */
+  isDetectingIp: boolean;
+  /** True while client auto-scanner or manual refresh is sweeping the LAN */
+  isScanningSubnet: boolean;
+  /** Current subnet scan progress (`priority` or `subnet` batch count out of 254) */
+  scanProgress: ScanProgress | null;
+  /** True when user clicked REFRESH KONEKSI and full reset/redetect is running */
+  isRefreshing: boolean;
+  /** Most recently connected LAN Host IP:port */
+  discoveredHost: string | null;
   layoutMode: VideoLayoutMode;
   setLayoutMode: (mode: VideoLayoutMode) => void;
   linkStatus: LinkStatus;
@@ -172,7 +184,8 @@ export interface UseTacticalVidcommResult {
   toggleCam: () => void;
   flipCamera: () => Promise<void>;
   retryLocalMedia: () => Promise<void>;
-  forceReconnect: () => void;
+  /** Full reset: closes PC & WS, optionally clears cached IP, re-detects Wi-Fi IP, and re-scans LAN */
+  refreshConnection: (options?: RefreshConnectionOptions) => Promise<void>;
   disconnectCall: () => void;
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
@@ -184,6 +197,13 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const [role, setRoleState] = useState<CabinRole>(readStoredRole);
   const [hostAddress, setHostAddressState] = useState<string>(readStoredHostAddress);
   const [layoutMode, setLayoutModeState] = useState<VideoLayoutMode>(readStoredLayout);
+
+  const [localIp, setLocalIp] = useState<string | null>(null);
+  const [isDetectingIp, setIsDetectingIp] = useState<boolean>(true);
+  const [isScanningSubnet, setIsScanningSubnet] = useState<boolean>(false);
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [discoveredHost, setDiscoveredHost] = useState<string | null>(null);
 
   const [linkStatus, setLinkStatus] = useState<LinkStatus>('scanning');
   const [wsConnected, setWsConnected] = useState(false);
@@ -209,10 +229,13 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const peerIdRef = useRef<string>(createPeerId());
   const roleRef = useRef<CabinRole>(role);
   const hostAddressRef = useRef<string>(hostAddress);
+  const localIpRef = useRef<string | null>(null);
+  const priorityManualHostRef = useRef<string | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const scanAbortRef = useRef<AbortController | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const presenceTimerRef = useRef<number | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
@@ -242,8 +265,74 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, [hostAddress]);
 
   useEffect(() => {
+    localIpRef.current = localIp;
+  }, [localIp]);
+
+  useEffect(() => {
     linkStatusRef.current = linkStatus;
   }, [linkStatus]);
+
+  const persistHostAddress = useCallback((nextAddress: string) => {
+    const trimmed = nextAddress.trim();
+    const norm = trimmed ? normalizeHostPort(trimmed, DEFAULT_SIGNALING_PORT) : null;
+    const finalValue = norm ? norm.address : '';
+    setHostAddressState(finalValue);
+    hostAddressRef.current = finalValue;
+    try {
+      if (finalValue) {
+        localStorage.setItem(STORAGE_HOST_KEY, finalValue);
+      } else {
+        localStorage.removeItem(STORAGE_HOST_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const setHostAddress = useCallback((nextAddress: string) => {
+    const trimmed = nextAddress.trim();
+    setHostAddressState(trimmed);
+    hostAddressRef.current = trimmed;
+    try {
+      if (trimmed) {
+        localStorage.setItem(STORAGE_HOST_KEY, trimmed);
+      } else {
+        localStorage.removeItem(STORAGE_HOST_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const runLocalIpDetection = useCallback(async (): Promise<string | null> => {
+    if (mountedRef.current) setIsDetectingIp(true);
+    const detected = await detectLocalIP(2000);
+    if (mountedRef.current) {
+      if (detected) {
+        setLocalIp(detected);
+        localIpRef.current = detected;
+      }
+      setIsDetectingIp(false);
+    }
+    return detected;
+  }, []);
+
+  // Detect local Wi-Fi / Hotspot IP on mount and whenever network returns online
+  useEffect(() => {
+    void runLocalIpDetection();
+    const handleOnline = () => {
+      void runLocalIpDetection();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [runLocalIpDetection]);
+
+  // Re-run IP detection once camera/mic permission is granted (unmasks mDNS `.local` on Android Chrome)
+  useEffect(() => {
+    if (localStream && localStream.getTracks().length > 0 && !localIpRef.current) {
+      void runLocalIpDetection();
+    }
+  }, [localStream, runLocalIpDetection]);
 
   const syncTracksToPeerConnection = useCallback(async (stream: MediaStream | null) => {
     const pc = pcRef.current;
@@ -281,6 +370,36 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         pc.addTrack(newVideo, stream);
       }
     }
+  }, []);
+
+  const closeActiveWebSocket = useCallback(() => {
+    if (scanAbortRef.current) {
+      scanAbortRef.current.abort();
+      scanAbortRef.current = null;
+    }
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (presenceTimerRef.current !== null) {
+      window.clearInterval(presenceTimerRef.current);
+      presenceTimerRef.current = null;
+    }
+    if (wsRef.current) {
+      try {
+        wsRef.current.onopen = null;
+        wsRef.current.onclose = null;
+        wsRef.current.onerror = null;
+        wsRef.current.onmessage = null;
+        wsRef.current.close();
+      } catch {
+        // ignore close errors
+      }
+      wsRef.current = null;
+    }
+    setWsConnected(false);
+    setIsScanningSubnet(false);
+    setScanProgress(null);
   }, []);
 
   const closePeerConnection = useCallback((resetRemote = true) => {
@@ -337,6 +456,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       if (nextRole === roleRef.current) return;
       sendSignal({ type: 'peer-left' });
       closePeerConnection(true);
+      closeActiveWebSocket();
+      setDiscoveredHost(null);
       setRoleState(nextRole);
       roleRef.current = nextRole;
       setLinkStatus('scanning');
@@ -346,18 +467,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         // ignore storage errors
       }
     },
-    [closePeerConnection, sendSignal]
+    [closeActiveWebSocket, closePeerConnection, sendSignal]
   );
-
-  const setHostAddress = useCallback((nextAddress: string) => {
-    setHostAddressState(nextAddress);
-    hostAddressRef.current = nextAddress;
-    try {
-      localStorage.setItem(STORAGE_HOST_KEY, nextAddress.trim());
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
 
   const setLayoutMode = useCallback((nextLayout: VideoLayoutMode) => {
     setLayoutModeState(nextLayout);
@@ -421,13 +532,18 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       pc.onicecandidate = (event) => {
         if (!event.candidate) return;
         const cand = event.candidate.candidate || '';
-        // Only transmit local LAN host candidates (zero STUN/TURN)
         if (cand.includes(' typ host')) {
           const parts = cand.split(' ');
           if (parts.length >= 6) {
             const addr = parts[4];
             const port = parts[5];
-            if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr) && addr !== '127.0.0.1') {
+            if (isPrivateLanIpv4(addr)) {
+              // Also passively update localIp if discovered during WebRTC ICE gathering
+              if (!localIpRef.current) {
+                localIpRef.current = addr;
+                setLocalIp(addr);
+                setIsDetectingIp(false);
+              }
               const entry = `${addr}:${port}`;
               setLocalCandidates((prev) => (prev.includes(entry) ? prev : [...prev, entry]));
             }
@@ -544,7 +660,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         return;
       }
 
-      // If already actively connected, ignore duplicate presence beacons
       const alreadyLive =
         linkStatusRef.current === 'active' &&
         (pcRef.current?.connectionState === 'connected' ||
@@ -553,7 +668,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       if (msg.type === 'register' || msg.type === 'peer-ready') {
         if (alreadyLive) return;
         if (roleRef.current === 'host' && msg.role !== 'host') {
-          // Host initiates SDP offer automatically as soon as Client joins Wi-Fi LAN
           const state = pcRef.current?.signalingState;
           if (!state || state === 'closed' || state === 'stable') {
             await initiateAutoOffer();
@@ -568,7 +682,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         try {
           setLinkStatus('negotiating');
           setLocalCandidates([]);
-          // Bind exact audio (0) & video (1) transceivers from remote offer first
           const pc = createPeerConnection(false);
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           for (const tr of pc.getTransceivers()) {
@@ -622,9 +735,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   );
 
   /**
-   * Serialized Single-Owner Camera Acquisition.
-   * Stops the active video track & waits for Android Camera2 HAL unlock before
-   * flipping lenses to avoid `NotReadableError` on Android tablets.
+   * Serialized Single-Owner Camera Acquisition (prevents Android Camera2 NotReadableError).
    */
   const acquireLocalMedia = useCallback(
     async (
@@ -837,16 +948,19 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   /**
-   * Silent Zero-Touch WebSocket Auto-Reconnect Loop (every 2000ms):
-   * - HOST (`COMMAND POST`) connects to `ws://127.0.0.1:8080` (embedded APK server)
-   * - CLIENT (`CABIN FDC`)  connects to `ws://<hostAddress>` (default `ws://192.168.1.10:8080`)
-   * Also broadcasts periodic quiet presence beacons while waiting so peer joins
-   * trigger automatic SDP Offer/Answer handshake with zero taps.
+   * Zero-Touch Auto-Discovery & Auto-Reconnect Engine:
+   * - COMMAND POST (HOST): Connects straight to `ws://127.0.0.1:8080` (embedded APK server)
+   *   with silent 2-second auto-reconnect.
+   * - CABIN FDC (CLIENT):
+   *   1) Optional explicit manual IP (if operator just submitted via OK / REFRESH KONEKSI).
+   *   2) Priority Quick Connect (≤ 2s): saved IP from `localStorage` + gateways (`.1`, `.98`, `.100`, `.10`, `192.168.43.1`, `192.168.137.1`).
+   *   3) Fast Parallel Subnet Scanner: scans all 254 IPs of current `/24` subnet in batches of 30 (600ms timeout) on `:8080`.
+   *   4) On first `ws.onopen`, stops scan, saves Host IP to `localStorage`, and initiates WebRTC SDP Offer/Answer automatically!
    */
   useEffect(() => {
     let disposed = false;
 
-    const clearTimers = () => {
+    const clearLoopTimers = () => {
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -872,6 +986,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     const nativeBridge = window.__CAPACITOR_VIDCOMM_BRIDGE__;
     if (nativeBridge) {
       setWsConnected(true);
+      setIsScanningSubnet(false);
+      setScanProgress(null);
       setLinkStatus((prev) => (prev === 'active' ? 'active' : 'signaling-connected'));
       const unsubscribe = nativeBridge.subscribe((payload) => {
         void handleIncomingSignal(payload);
@@ -883,104 +999,244 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       startPresenceHeartbeat();
       return () => {
         disposed = true;
-        clearTimers();
+        clearLoopTimers();
         unsubscribe();
       };
     }
 
-    const targetUrl = resolveActiveWsUrl(role, hostAddress);
+    const attachLiveSocket = (ws: WebSocket, connectedAddress: string, onDropped: () => void) => {
+      if (disposed) {
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
 
-    // Avoid throwing SecurityError inside HTTPS web previews targeting ws://192.168.x.x
-    // (Inside Capacitor Android APK with `androidScheme: 'http'`, cleartext ws:// runs directly.)
-    if (isMixedContentBlockedUrl(targetUrl)) {
-      setWsConnected(false);
-      setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
+      wsRef.current = ws;
+      setWsConnected(true);
+      setIsScanningSubnet(false);
+      setScanProgress(null);
+      setDiscoveredHost(connectedAddress);
+      setLinkStatus((prev) => (prev === 'active' ? 'active' : 'signaling-connected'));
+
+      ws.onmessage = (event) => {
+        if (typeof event.data === 'string') {
+          void handleIncomingSignal(event.data);
+        }
+      };
+
+      ws.onerror = () => {
+        // Silent; onclose handles clean auto-retry
+      };
+
+      ws.onclose = () => {
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+        setWsConnected(false);
+        if (presenceTimerRef.current !== null) {
+          window.clearInterval(presenceTimerRef.current);
+          presenceTimerRef.current = null;
+        }
+        if (!disposed) {
+          setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
+          onDropped();
+        }
+      };
+
+      sendSignal({ type: 'register' });
+      if (roleRef.current === 'client') {
+        sendSignal({ type: 'peer-ready' });
+      }
+      startPresenceHeartbeat();
+    };
+
+    // === MODE 1: COMMAND POST (HOST) -> ws://127.0.0.1:8080 ===
+    if (role === 'host') {
+      const scheduleHostRetry = () => {
+        if (disposed) return;
+        reconnectTimerRef.current = window.setTimeout(() => {
+          if (!disposed) connectHostLocal();
+        }, RECONNECT_INTERVAL_MS);
+      };
+
+      const connectHostLocal = () => {
+        if (disposed) return;
+        if (wsRef.current) {
+          try {
+            wsRef.current.onopen = null;
+            wsRef.current.onclose = null;
+            wsRef.current.onerror = null;
+            wsRef.current.onmessage = null;
+            wsRef.current.close();
+          } catch {
+            // ignore
+          }
+          wsRef.current = null;
+        }
+
+        setIsScanningSubnet(false);
+        setScanProgress(null);
+
+        try {
+          const ws = new WebSocket(`ws://${HOST_LOCAL_ADDRESS}`);
+          wsRef.current = ws;
+
+          ws.onopen = () => {
+            attachLiveSocket(ws, HOST_LOCAL_ADDRESS, scheduleHostRetry);
+          };
+          ws.onerror = () => {
+            // Silent; onclose schedules retry
+          };
+          ws.onclose = () => {
+            if (wsRef.current === ws) wsRef.current = null;
+            setWsConnected(false);
+            if (!disposed) {
+              setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
+              scheduleHostRetry();
+            }
+          };
+        } catch {
+          setWsConnected(false);
+          scheduleHostRetry();
+        }
+      };
+
+      connectHostLocal();
+
       return () => {
         disposed = true;
-        clearTimers();
+        clearLoopTimers();
+        if (wsRef.current) {
+          try {
+            wsRef.current.onopen = null;
+            wsRef.current.onclose = null;
+            wsRef.current.onerror = null;
+            wsRef.current.onmessage = null;
+            wsRef.current.close();
+          } catch {
+            // ignore
+          }
+          wsRef.current = null;
+        }
       };
     }
 
-    const scheduleReconnect = () => {
+    // === MODE 2: CABIN FDC (CLIENT) -> Auto Priority + Fast Parallel Subnet Scanner ===
+    const scheduleClientCycle = () => {
       if (disposed) return;
-      if (reconnectTimerRef.current !== null) {
-        window.clearTimeout(reconnectTimerRef.current);
-      }
       reconnectTimerRef.current = window.setTimeout(() => {
-        if (!disposed) connectSocket();
+        if (!disposed) void runClientDiscovery();
       }, RECONNECT_INTERVAL_MS);
     };
 
-    const connectSocket = () => {
+    const runClientDiscovery = async () => {
       if (disposed) return;
 
-      if (wsRef.current) {
-        try {
-          wsRef.current.onopen = null;
-          wsRef.current.onclose = null;
-          wsRef.current.onerror = null;
-          wsRef.current.onmessage = null;
-          wsRef.current.close();
-        } catch {
-          // ignore
-        }
-        wsRef.current = null;
+      // Guard HTTPS preview frames where browser blocks cleartext ws:// to non-loopback LAN IPs
+      // (Inside Capacitor Android APK `androidScheme: 'http', cleartext: true`, this is false.)
+      if (isMixedContentBlockedWs('192.168.1.10:8080')) {
+        setWsConnected(false);
+        setIsScanningSubnet(false);
+        setScanProgress(null);
+        return;
       }
 
-      try {
-        const ws = new WebSocket(targetUrl);
-        wsRef.current = ws;
+      if (scanAbortRef.current) {
+        scanAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      scanAbortRef.current = controller;
 
-        ws.onopen = () => {
-          if (disposed) {
-            ws.close();
+      setIsScanningSubnet(true);
+      setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
+
+      // Determine active local IPv4 if not yet detected
+      let currentLocalIp = localIpRef.current;
+      if (!currentLocalIp) {
+        currentLocalIp = await detectLocalIP(1400);
+        if (disposed || controller.signal.aborted) return;
+        if (currentLocalIp) {
+          localIpRef.current = currentLocalIp;
+          setLocalIp(currentLocalIp);
+          setIsDetectingIp(false);
+        }
+      }
+
+      // If operator explicitly entered a manual IP, try it IMMEDIATELY first!
+      const explicitManual = priorityManualHostRef.current;
+      priorityManualHostRef.current = null;
+      if (explicitManual) {
+        const normManual = normalizeHostPort(explicitManual, DEFAULT_SIGNALING_PORT);
+        if (normManual) {
+          setScanProgress({
+            phase: 'priority',
+            subnetPrefix: null,
+            scanned: 0,
+            total: 1,
+          });
+          const directHit = await probeBatchForFirstOpen(
+            [normManual.address],
+            1800,
+            controller.signal
+          );
+          if (disposed || controller.signal.aborted) return;
+          if (directHit) {
+            persistHostAddress(directHit.address);
+            attachLiveSocket(directHit.ws, directHit.address, scheduleClientCycle);
             return;
           }
-          setWsConnected(true);
-          setLinkStatus((prev) => (prev === 'active' ? 'active' : 'signaling-connected'));
-          sendSignal({ type: 'register' });
-          if (roleRef.current === 'client') {
-            sendSignal({ type: 'peer-ready' });
-          }
-          startPresenceHeartbeat();
-        };
-
-        ws.onmessage = (event) => {
-          if (typeof event.data === 'string') {
-            void handleIncomingSignal(event.data);
-          }
-        };
-
-        ws.onerror = () => {
-          // Intentionally silent: onclose triggers 2s background retry
-        };
-
-        ws.onclose = () => {
-          if (wsRef.current === ws) {
-            wsRef.current = null;
-          }
-          setWsConnected(false);
-          if (presenceTimerRef.current !== null) {
-            window.clearInterval(presenceTimerRef.current);
-            presenceTimerRef.current = null;
-          }
-          if (!disposed) {
-            setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
-            scheduleReconnect();
-          }
-        };
-      } catch {
-        setWsConnected(false);
-        setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
-        scheduleReconnect();
+        }
       }
+
+      const savedNorm = normalizeHostPort(hostAddressRef.current, DEFAULT_SIGNALING_PORT);
+      const targetPort = savedNorm?.port ?? DEFAULT_SIGNALING_PORT;
+
+      const hit = await scanForLanHost({
+        savedHostAddress: savedNorm?.address ?? null,
+        localIp: currentLocalIp,
+        port: targetPort,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (!disposed && !controller.signal.aborted) {
+            setScanProgress(progress);
+          }
+        },
+      });
+
+      if (disposed || controller.signal.aborted) {
+        if (hit) {
+          try {
+            hit.ws.close();
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      if (hit) {
+        // Save discovered Host IP automatically to localStorage & start handshake!
+        persistHostAddress(hit.address);
+        attachLiveSocket(hit.ws, hit.address, scheduleClientCycle);
+        return;
+      }
+
+      setIsScanningSubnet(false);
+      scheduleClientCycle();
     };
 
-    connectSocket();
+    void runClientDiscovery();
 
     return () => {
       disposed = true;
-      clearTimers();
+      clearLoopTimers();
+      if (scanAbortRef.current) {
+        scanAbortRef.current.abort();
+        scanAbortRef.current = null;
+      }
       if (wsRef.current) {
         try {
           wsRef.current.onopen = null;
@@ -994,13 +1250,14 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         wsRef.current = null;
       }
     };
-  }, [role, hostAddress, reconnectNonce, handleIncomingSignal, sendSignal]);
+  }, [role, reconnectNonce, handleIncomingSignal, persistHostAddress, sendSignal]);
 
   useEffect(() => {
     return () => {
       closePeerConnection(true);
+      closeActiveWebSocket();
     };
-  }, [closePeerConnection]);
+  }, [closeActiveWebSocket, closePeerConnection]);
 
   // Sample real WebRTC inbound FPS and candidate-pair RTT latency while linked
   useEffect(() => {
@@ -1087,11 +1344,61 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     setIsSwapped((prev) => !prev);
   }, []);
 
-  const forceReconnect = useCallback(() => {
-    closePeerConnection(true);
-    setLinkStatus('scanning');
-    setReconnectNonce((n) => n + 1);
-  }, [closePeerConnection]);
+  /**
+   * "REFRESH KONEKSI" full lifecycle reset:
+   * 1. Tears down old RTCPeerConnection, aborts active scan, closes old WebSocket.
+   * 2. Applies explicit manual IP if provided, OR clears stale cached IP if requested.
+   * 3. Re-detects current active Wi-Fi / Hotspot IP via `detectLocalIP()`.
+   * 4. Restarts automatic LAN discovery / connection from scratch with live visual feedback.
+   */
+  const refreshConnection = useCallback(
+    async (options?: RefreshConnectionOptions) => {
+      const startedAt = Date.now();
+      setIsRefreshing(true);
+      setIsScanningSubnet(roleRef.current === 'client');
+      setScanProgress(null);
+
+      // Politely notify peer before tearing down existing links
+      sendSignal({ type: 'peer-left' });
+      closePeerConnection(true);
+      closeActiveWebSocket();
+      setDiscoveredHost(null);
+      setLocalCandidates([]);
+      setLinkStatus('scanning');
+
+      const manual = options?.manualHost?.trim();
+      if (manual) {
+        persistHostAddress(manual);
+        priorityManualHostRef.current = manual;
+      } else if (options?.clearSavedIp) {
+        persistHostAddress('');
+        priorityManualHostRef.current = null;
+      }
+
+      // Re-detect active Wi-Fi/Hotspot IP fresh
+      setLocalIp(null);
+      localIpRef.current = null;
+      await runLocalIpDetection();
+
+      // Ensure operator gets a clear, readable visual pulse ("MEMINDAI JARINGAN LOKAL...")
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 600) {
+        await sleep(600 - elapsed);
+      }
+
+      if (mountedRef.current) {
+        setReconnectNonce((n) => n + 1);
+        setIsRefreshing(false);
+      }
+    },
+    [
+      closeActiveWebSocket,
+      closePeerConnection,
+      persistHostAddress,
+      runLocalIpDetection,
+      sendSignal,
+    ]
+  );
 
   const disconnectCall = useCallback(() => {
     sendSignal({ type: 'peer-left' });
@@ -1100,15 +1407,21 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     setReconnectNonce((n) => n + 1);
   }, [closePeerConnection, sendSignal]);
 
-  const activeWsUrl = resolveActiveWsUrl(role, hostAddress);
+  const activeWsUrl = resolveActiveWsUrl(role, discoveredHost || hostAddress);
 
   return {
     role,
     setRole,
     hostAddress,
     setHostAddress,
-    hostDisplay: formatAddressDisplay(hostAddress),
+    hostDisplay: formatAddressDisplay(discoveredHost || hostAddress),
     activeWsUrl,
+    localIp,
+    isDetectingIp,
+    isScanningSubnet,
+    scanProgress,
+    isRefreshing,
+    discoveredHost,
     layoutMode,
     setLayoutMode,
     linkStatus,
@@ -1128,7 +1441,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     toggleCam,
     flipCamera,
     retryLocalMedia,
-    forceReconnect,
+    refreshConnection,
     disconnectCall,
     wakeLockActive,
     wakeLockSupported,

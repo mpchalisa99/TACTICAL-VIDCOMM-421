@@ -1,187 +1,406 @@
-name: Build Tactical Vidcomm 421 APK
+name: Build TACTICAL-VIDCOMM 421 Android APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build-android-apk:
+  build-apk:
+    name: Build Android APK (id.mil.tniau.tacticalvidcomm421)
     runs-on: ubuntu-latest
 
     steps:
-      - name: 1. Checkout Repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: 2. Setup Node.js 22
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: 3. Setup Java 21
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: 4. Install Dependencies & Build Web Assets
+      - name: Install ImageMagick
         run: |
-          npm install --legacy-peer-deps
-          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
-          npm run build
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
 
-      - name: 5. Initialize & Add Android Platform
+      - name: Install Dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build Web Bundle
+        run: npm run build
+
+      - name: Setup & Sync Capacitor Android
         run: |
-          if [ ! -f "capacitor.config.ts" ] && [ ! -f "capacitor.config.json" ]; then
-            npx cap init "TACTICAL-VIDCOMM 421" "id.mil.tniau.tacticalvidcomm421" --web-dir=dist
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+          # Export capacitor.config.ts to JSON temporarily so Capacitor CLI works cleanly regardless of TypeScript version
+          if [ -f capacitor.config.ts ]; then
+            npx tsx -e "import cfg from './capacitor.config.ts'; import fs from 'node:fs'; fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2));"
+            mv capacitor.config.ts capacitor.config.ts.bak
+            trap 'mv -f capacitor.config.ts.bak capacitor.config.ts && rm -f capacitor.config.json' EXIT
           fi
-          rm -rf android
-          npx cap add android
 
-      - name: 6. Inject Local WebSocket Server Library & Permissions
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Generate Android Launcher Icons from public/app-icon.png
         run: |
-          # Tambahkan library Java-WebSocket ke app/build.gradle
-          sed -i '/dependencies {/a \    implementation "org.java-websocket:Java-WebSocket:1.5.6"' android/app/build.gradle
+          set -euo pipefail
+          SRC="public/app-icon.png"
+          RES_DIR="android/app/src/main/res"
 
-          # Tambahkan izin Kamera, Mikrofon, Wi-Fi, WakeLock, dan Cleartext HTTP (ws://) ke AndroidManifest.xml
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" \/>\n    <uses-permission android:name="android.permission.WAKE_LOCK" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>\n    <application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          if [ ! -f "$SRC" ]; then
+            echo "ERROR: $SRC tidak ditemukan!"
+            exit 1
+          fi
 
-      - name: 7. Write Native MainActivity.java (Auto-Grant Camera/Mic + Local LAN Server)
+          # Remove adaptive icon XMLs so Android uses our raster mipmap PNGs across all devices
+          rm -rf "${RES_DIR}/mipmap-anydpi-v26"
+
+          if command -v magick >/dev/null 2>&1; then
+            IM_CMD="magick"
+          else
+            IM_CMD="convert"
+          fi
+
+          for entry in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            density="${entry%%:*}"
+            size="${entry##*:}"
+            out_dir="${RES_DIR}/mipmap-${density}"
+            mkdir -p "$out_dir"
+
+            for target in "ic_launcher.png" "ic_launcher_round.png" "ic_launcher_foreground.png"; do
+              "$IM_CMD" "$SRC" \
+                -resize "${size}x${size}^" \
+                -gravity center \
+                -extent "${size}x${size}" \
+                -strip \
+                "PNG32:${out_dir}/${target}"
+            done
+            echo "Generated ${out_dir} (${size}x${size})"
+          done
+
+      - name: Add Java-WebSocket 1.5.6 Dependency
         run: |
-          PKG_DIR="android/app/src/main/java/id/mil/tniau/tacticalvidcomm421"
-          mkdir -p "$PKG_DIR"
-          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gradle_file = Path("android/app/build.gradle")
+          content = gradle_file.read_text(encoding="utf-8")
+          dep = "    implementation 'org.java-websocket:Java-WebSocket:1.5.6'"
+
+          if "org.java-websocket:Java-WebSocket" not in content:
+              updated, count = re.subn(
+                  r"(dependencies\s*\{)",
+                  r"\1\n" + dep,
+                  content,
+                  count=1,
+              )
+              if count == 0:
+                  raise RuntimeError("dependencies block not found in android/app/build.gradle")
+              gradle_file.write_text(updated, encoding="utf-8")
+              print("Injected Java-WebSocket:1.5.6 into android/app/build.gradle")
+          else:
+              print("Java-WebSocket already present in android/app/build.gradle")
+          PY
+
+      - name: Configure Android Permissions & Cleartext LAN Traffic
+        run: |
+          mkdir -p android/app/src/main/res/xml
+          cat <<'XML' > android/app/src/main/res/xml/network_security_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="true">
+                  <trust-anchors>
+                      <certificates src="system" />
+                  </trust-anchors>
+              </base-config>
+          </network-security-config>
+          XML
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          xml = manifest_path.read_text(encoding="utf-8")
+
+          permissions = [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.ACCESS_WIFI_STATE",
+              "android.permission.CHANGE_WIFI_STATE",
+              "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.WAKE_LOCK",
+          ]
+
+          features = [
+              '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+              '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
+              '<uses-feature android:name="android.hardware.microphone" android:required="false" />',
+          ]
+
+          inserts = []
+          for perm in permissions:
+              if perm not in xml:
+                  inserts.append(f'    <uses-permission android:name="{perm}" />')
+          for feat in features:
+              name_match = re.search(r'android:name="([^"]+)"', feat)
+              if name_match and name_match.group(1) not in xml:
+                  inserts.append(f'    {feat}')
+
+          if inserts:
+              block = "\n".join(inserts) + "\n"
+              xml = xml.replace("<application", block + "\n    <application", 1)
+
+          if 'android:usesCleartextTraffic=' not in xml:
+              xml = xml.replace(
+                  "<application",
+                  '<application\n        android:usesCleartextTraffic="true"',
+                  1,
+              )
+          else:
+              xml = re.sub(
+                  r'android:usesCleartextTraffic="[^"]*"',
+                  'android:usesCleartextTraffic="true"',
+                  xml,
+              )
+
+          if 'android:networkSecurityConfig=' not in xml:
+              xml = xml.replace(
+                  "<application",
+                  '<application\n        android:networkSecurityConfig="@xml/network_security_config"',
+                  1,
+              )
+
+          if 'android:screenOrientation=' not in xml:
+              xml = re.sub(
+                  r'(<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*)',
+                  r'\1\n            android:screenOrientation="sensorLandscape"',
+                  xml,
+                  count=1,
+              )
+
+          manifest_path.write_text(xml, encoding="utf-8")
+          print("Updated AndroidManifest.xml with camera, mic, wake-lock, and cleartext LAN traffic")
+          PY
+
+      - name: Configure MainActivity.java (Embedded WebSocket Port 8080 & WebRTC Permissions)
+        run: |
+          JAVA_DIR="android/app/src/main/java/id/mil/tniau/tacticalvidcomm421"
+          mkdir -p "$JAVA_DIR"
+          cat <<'JAVA' > "${JAVA_DIR}/MainActivity.java"
           package id.mil.tniau.tacticalvidcomm421;
 
           import android.Manifest;
           import android.content.pm.PackageManager;
           import android.os.Bundle;
+          import android.util.Log;
           import android.view.WindowManager;
           import android.webkit.PermissionRequest;
-          import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
+
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
+
           import com.getcapacitor.BridgeActivity;
-          import java.net.InetSocketAddress;
-          import java.util.Collections;
+          import com.getcapacitor.BridgeWebChromeClient;
+
           import org.java_websocket.WebSocket;
           import org.java_websocket.handshake.ClientHandshake;
           import org.java_websocket.server.WebSocketServer;
 
+          import java.net.InetSocketAddress;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Set;
+          import java.util.concurrent.ConcurrentHashMap;
+
           public class MainActivity extends BridgeActivity {
-              private static TacticalSignalingServer localServer;
+              private static final String TAG = "TacticalVidcomm421";
+              private static final int SIGNALING_PORT = 8080;
+              private static final int MEDIA_PERMISSION_REQ_CODE = 4210;
+
+              private LanSignalingServer signalingServer;
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
-                  // Kunci layar tetap menyala selama aplikasi terbuka
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-                  // Minta izin Kamera & Mikrofon sistem Android saat pertama kali dibuka
-                  String[] permissions = {
+                  requestMediaPermissionsIfNeeded();
+                  configureWebViewForLanWebRtc();
+                  startEmbeddedSignalingServer();
+              }
+
+              private void requestMediaPermissionsIfNeeded() {
+                  String[] required = new String[] {
                       Manifest.permission.CAMERA,
                       Manifest.permission.RECORD_AUDIO,
                       Manifest.permission.MODIFY_AUDIO_SETTINGS
                   };
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
-                      ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this, permissions, 101);
-                  }
-
-                  // Jalankan server WebSocket lokal di port 8080 agar tablet menjadi Host mandiri tanpa internet
-                  startLocalSignalingServer();
-              }
-
-              @Override
-              public void onStart() {
-                  super.onStart();
-                  WebView webView = getBridge().getWebView();
-                  if (webView != null) {
-                      WebSettings settings = webView.getSettings();
-                      settings.setMediaPlaybackRequiresUserGesture(false);
-                      settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-
-                      // Otomatis izinkan akses kamera & mic di dalam WebView tanpa popup pemblokiran
-                      webView.setWebChromeClient(new WebChromeClient() {
-                          @Override
-                          public void onPermissionRequest(final PermissionRequest request) {
-                              runOnUiThread(() -> request.grant(request.getResources()));
-                          }
-                      });
-                  }
-              }
-
-              private void startLocalSignalingServer() {
-                  if (localServer == null) {
-                      try {
-                          localServer = new TacticalSignalingServer(new InetSocketAddress("0.0.0.0", 8080));
-                          localServer.setReuseAddr(true);
-                          localServer.start();
-                      } catch (Exception e) {
-                          e.printStackTrace();
+                  List<String> missing = new ArrayList<>();
+                  for (String permission : required) {
+                      if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+                          missing.add(permission);
                       }
+                  }
+                  if (!missing.isEmpty()) {
+                      ActivityCompat.requestPermissions(
+                          this,
+                          missing.toArray(new String[0]),
+                          MEDIA_PERMISSION_REQ_CODE
+                      );
+                  }
+              }
+
+              private void configureWebViewForLanWebRtc() {
+                  if (getBridge() == null || getBridge().getWebView() == null) {
+                      return;
+                  }
+                  WebView webView = getBridge().getWebView();
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+                  settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+
+                  webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              try {
+                                  request.grant(request.getResources());
+                              } catch (Exception e) {
+                                  Log.w(TAG, "WebView permission grant failed", e);
+                              }
+                          });
+                      }
+                  });
+              }
+
+              private void startEmbeddedSignalingServer() {
+                  if (signalingServer != null) {
+                      return;
+                  }
+                  try {
+                      signalingServer = new LanSignalingServer(new InetSocketAddress("0.0.0.0", SIGNALING_PORT));
+                      signalingServer.setReuseAddr(true);
+                      signalingServer.setConnectionLostTimeout(15);
+                      signalingServer.start();
+                      Log.i(TAG, "Embedded LAN WebSocket signaling server listening on port " + SIGNALING_PORT);
+                  } catch (Exception e) {
+                      Log.w(TAG, "Unable to start embedded signaling server on port " + SIGNALING_PORT, e);
                   }
               }
 
               @Override
               public void onDestroy() {
-                  super.onDestroy();
-                  if (localServer != null) {
+                  if (signalingServer != null) {
                       try {
-                          localServer.stop();
-                          localServer = null;
-                      } catch (Exception ignored) {}
+                          signalingServer.stop(500);
+                      } catch (Exception e) {
+                          Log.w(TAG, "Error stopping embedded signaling server", e);
+                      } finally {
+                          signalingServer = null;
+                      }
                   }
+                  super.onDestroy();
               }
 
-              // Server Relay LAN P2P Ringan Tertanam di APK
-              public static class TacticalSignalingServer extends WebSocketServer {
-                  public TacticalSignalingServer(InetSocketAddress address) {
+              private static final class LanSignalingServer extends WebSocketServer {
+                  private final Set<WebSocket> peers = ConcurrentHashMap.newKeySet();
+
+                  LanSignalingServer(InetSocketAddress address) {
                       super(address);
                   }
 
                   @Override
-                  public void onOpen(WebSocket conn, ClientHandshake handshake) {
-                      broadcast("{\"type\":\"peer_online\"}", Collections.singletonList(conn));
+                  public void onStart() {
+                      Log.i(TAG, "LanSignalingServer started on 0.0.0.0:" + getPort());
                   }
 
                   @Override
-                  public void onClose(WebSocket conn, int code, String reason, boolean remote) {}
+                  public void onOpen(WebSocket conn, ClientHandshake handshake) {
+                      peers.add(conn);
+                      Log.i(TAG, "Peer connected: " + conn.getRemoteSocketAddress() + " (total=" + peers.size() + ")");
+                  }
 
                   @Override
                   public void onMessage(WebSocket conn, String message) {
-                      // Teruskan pesan SDP Offer/Answer/ICE langsung ke tablet lawan
-                      for (WebSocket client : getConnections()) {
-                          if (client != conn && client.isOpen()) {
-                              client.send(message);
+                      for (WebSocket peer : peers) {
+                          if (peer != conn && peer.isOpen()) {
+                              try {
+                                  peer.send(message);
+                              } catch (Exception e) {
+                                  Log.w(TAG, "Relay send error", e);
+                              }
                           }
                       }
                   }
 
                   @Override
-                  public void onError(WebSocket conn, Exception ex) {
-                      ex.printStackTrace();
+                  public void onClose(WebSocket conn, int code, String reason, boolean remote) {
+                      peers.remove(conn);
+                      String bye = "{\"type\":\"peer-left\"}";
+                      for (WebSocket peer : peers) {
+                          if (peer.isOpen()) {
+                              try {
+                                  peer.send(bye);
+                              } catch (Exception e) {
+                                  Log.w(TAG, "Peer-left broadcast error", e);
+                              }
+                          }
+                      }
+                      Log.i(TAG, "Peer disconnected (remaining=" + peers.size() + ")");
                   }
 
                   @Override
-                  public void onStart() {}
+                  public void onError(WebSocket conn, Exception ex) {
+                      Log.w(TAG, "WebSocket server error", ex);
+                      if (conn != null && !conn.isOpen()) {
+                          peers.remove(conn);
+                      }
+                  }
               }
           }
-          EOF
+          JAVA
 
-      - name: 8. Sync Capacitor & Build Debug APK
+      - name: Build Android Debug APK
         run: |
-          npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
-      - name: 9. Upload TACTICAL-VIDCOMM-421.apk
+      - name: Prepare APK Artifact
+        run: |
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist-apk/TACTICAL-VIDCOMM-421.apk
+          ls -lh dist-apk/TACTICAL-VIDCOMM-421.apk
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: TACTICAL-VIDCOMM-421-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: dist-apk/TACTICAL-VIDCOMM-421.apk
+          if-no-files-found: error

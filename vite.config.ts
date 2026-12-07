@@ -14,6 +14,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'app-icon.png',
           'logo-tniau.png',
           'logo-421.png',
           'apple-touch-icon.png',
@@ -34,6 +35,18 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
+              src: '/app-icon.png',
+              sizes: '600x600',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/app-icon.png',
+              sizes: '600x600',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+            {
               src: '/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
@@ -44,12 +57,6 @@ export default defineConfig(() => {
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
             },
           ],
         },

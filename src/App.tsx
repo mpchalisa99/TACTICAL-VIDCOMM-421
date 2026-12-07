@@ -101,6 +101,7 @@ export default function App() {
         {/* 1. Tactical Top Header Bar (44px logos, gold title, single LED dot) */}
         <TacticalHeader
           linkStatus={vidcomm.linkStatus}
+          isScanning={vidcomm.isRefreshing || (vidcomm.role === 'client' && vidcomm.isScanningSubnet)}
           wibTime={device.wibTime}
           batteryLevel={device.batteryLevel}
           batteryCharging={device.batteryCharging}
@@ -114,7 +115,12 @@ export default function App() {
           hostAddress={vidcomm.hostAddress}
           hostDisplay={vidcomm.hostDisplay}
           activeWsUrl={vidcomm.activeWsUrl}
-          onHostAddressChange={vidcomm.setHostAddress}
+          localIp={vidcomm.localIp}
+          isDetectingIp={vidcomm.isDetectingIp}
+          isScanningSubnet={vidcomm.isScanningSubnet}
+          scanProgress={vidcomm.scanProgress}
+          isRefreshing={vidcomm.isRefreshing}
+          discoveredHost={vidcomm.discoveredHost}
           layoutMode={vidcomm.layoutMode}
           onLayoutModeChange={vidcomm.setLayoutMode}
           linkStatus={vidcomm.linkStatus}
@@ -130,7 +136,7 @@ export default function App() {
           isSwapped={vidcomm.isSwapped}
           onToggleSwap={vidcomm.toggleSwap}
           onRetryLocalMedia={vidcomm.retryLocalMedia}
-          onForceReconnect={vidcomm.forceReconnect}
+          onRefreshConnection={vidcomm.refreshConnection}
           onOpenSettings={() => setSettingsOpen(true)}
           showFrameToggle={canShowFrame}
           ruggedFrameEnabled={ruggedFrameActive}
@@ -161,8 +167,12 @@ export default function App() {
         role={vidcomm.role}
         onRoleChange={vidcomm.setRole}
         hostAddress={vidcomm.hostAddress}
-        onHostAddressChange={vidcomm.setHostAddress}
         activeWsUrl={vidcomm.activeWsUrl}
+        localIp={vidcomm.localIp}
+        isDetectingIp={vidcomm.isDetectingIp}
+        isScanningSubnet={vidcomm.isScanningSubnet}
+        isRefreshing={vidcomm.isRefreshing}
+        discoveredHost={vidcomm.discoveredHost}
         layoutMode={vidcomm.layoutMode}
         onLayoutModeChange={vidcomm.setLayoutMode}
         linkStatus={vidcomm.linkStatus}
@@ -171,7 +181,7 @@ export default function App() {
         localCandidates={vidcomm.localCandidates}
         wakeLockActive={vidcomm.wakeLockActive}
         wakeLockSupported={vidcomm.wakeLockSupported}
-        onForceReconnect={vidcomm.forceReconnect}
+        onRefreshConnection={vidcomm.refreshConnection}
         onDisconnectCall={vidcomm.disconnectCall}
       />
     </>
