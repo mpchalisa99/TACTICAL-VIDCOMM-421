@@ -1,0 +1,187 @@
+name: Build Tactical Vidcomm 421 APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 2. Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 3. Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: 4. Install Dependencies & Build Web Assets
+        run: |
+          npm install
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm run build
+
+      - name: 5. Initialize & Add Android Platform
+        run: |
+          if [ ! -f "capacitor.config.ts" ] && [ ! -f "capacitor.config.json" ]; then
+            npx cap init "TACTICAL-VIDCOMM 421" "id.mil.tniau.tacticalvidcomm421" --web-dir=dist
+          fi
+          rm -rf android
+          npx cap add android
+
+      - name: 6. Inject Local WebSocket Server Library & Permissions
+        run: |
+          # Tambahkan library Java-WebSocket ke app/build.gradle
+          sed -i '/dependencies {/a \    implementation "org.java-websocket:Java-WebSocket:1.5.6"' android/app/build.gradle
+
+          # Tambahkan izin Kamera, Mikrofon, Wi-Fi, WakeLock, dan Cleartext HTTP (ws://) ke AndroidManifest.xml
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" \/>\n    <uses-permission android:name="android.permission.WAKE_LOCK" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>\n    <application android:usesCleartextTraffic="true"/' "$MANIFEST"
+
+      - name: 7. Write Native MainActivity.java (Auto-Grant Camera/Mic + Local LAN Server)
+        run: |
+          PKG_DIR="android/app/src/main/java/id/mil/tniau/tacticalvidcomm421"
+          mkdir -p "$PKG_DIR"
+          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
+          package id.mil.tniau.tacticalvidcomm421;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+          import java.net.InetSocketAddress;
+          import java.util.Collections;
+          import org.java_websocket.WebSocket;
+          import org.java_websocket.handshake.ClientHandshake;
+          import org.java_websocket.server.WebSocketServer;
+
+          public class MainActivity extends BridgeActivity {
+              private static TacticalSignalingServer localServer;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  // Kunci layar tetap menyala selama aplikasi terbuka
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  // Minta izin Kamera & Mikrofon sistem Android saat pertama kali dibuka
+                  String[] permissions = {
+                      Manifest.permission.CAMERA,
+                      Manifest.permission.RECORD_AUDIO,
+                      Manifest.permission.MODIFY_AUDIO_SETTINGS
+                  };
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+                      ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this, permissions, 101);
+                  }
+
+                  // Jalankan server WebSocket lokal di port 8080 agar tablet menjadi Host mandiri tanpa internet
+                  startLocalSignalingServer();
+              }
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  WebView webView = getBridge().getWebView();
+                  if (webView != null) {
+                      WebSettings settings = webView.getSettings();
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+                      settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+
+                      // Otomatis izinkan akses kamera & mic di dalam WebView tanpa popup pemblokiran
+                      webView.setWebChromeClient(new WebChromeClient() {
+                          @Override
+                          public void onPermissionRequest(final PermissionRequest request) {
+                              runOnUiThread(() -> request.grant(request.getResources()));
+                          }
+                      });
+                  }
+              }
+
+              private void startLocalSignalingServer() {
+                  if (localServer == null) {
+                      try {
+                          localServer = new TacticalSignalingServer(new InetSocketAddress("0.0.0.0", 8080));
+                          localServer.setReuseAddr(true);
+                          localServer.start();
+                      } catch (Exception e) {
+                          e.printStackTrace();
+                      }
+                  }
+              }
+
+              @Override
+              public void onDestroy() {
+                  super.onDestroy();
+                  if (localServer != null) {
+                      try {
+                          localServer.stop();
+                          localServer = null;
+                      } catch (Exception ignored) {}
+                  }
+              }
+
+              // Server Relay LAN P2P Ringan Tertanam di APK
+              public static class TacticalSignalingServer extends WebSocketServer {
+                  public TacticalSignalingServer(InetSocketAddress address) {
+                      super(address);
+                  }
+
+                  @Override
+                  public void onOpen(WebSocket conn, ClientHandshake handshake) {
+                      broadcast("{\"type\":\"peer_online\"}", Collections.singletonList(conn));
+                  }
+
+                  @Override
+                  public void onClose(WebSocket conn, int code, String reason, boolean remote) {}
+
+                  @Override
+                  public void onMessage(WebSocket conn, String message) {
+                      // Teruskan pesan SDP Offer/Answer/ICE langsung ke tablet lawan
+                      for (WebSocket client : getConnections()) {
+                          if (client != conn && client.isOpen()) {
+                              client.send(message);
+                          }
+                      }
+                  }
+
+                  @Override
+                  public void onError(WebSocket conn, Exception ex) {
+                      ex.printStackTrace();
+                  }
+
+                  @Override
+                  public void onStart() {}
+              }
+          }
+          EOF
+
+      - name: 8. Sync Capacitor & Build Debug APK
+        run: |
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: 9. Upload TACTICAL-VIDCOMM-421.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: TACTICAL-VIDCOMM-421-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
