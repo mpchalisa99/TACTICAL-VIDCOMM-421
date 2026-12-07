@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   ArrowLeftRight,
   Camera,
@@ -24,14 +24,18 @@ import type {
 } from '../hooks/useTacticalVidcomm';
 import { StandbyOverlay, TacticalCornerFrame } from './StandbyOverlay';
 
+/** Transparent 1x1 GIF prevents Android WebView from painting its giant default grey Play icon */
+const TRANSPARENT_VIDEO_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 interface MediaVideoProps {
   stream: MediaStream | null;
   /** Local preview must ALWAYS be muted to prevent high-pitched cabin feedback */
   isLocal?: boolean;
   mirror?: boolean;
   className?: string;
-  onAudioAutoplayBlocked?: (blocked: boolean) => void;
-  audioUnlockSignal?: number;
+  onRegisterRemoteVideo?: (el: HTMLVideoElement | null) => void;
+  onLocalVideoReady?: () => void;
 }
 
 const MediaVideo: React.FC<MediaVideoProps> = ({
@@ -39,70 +43,67 @@ const MediaVideo: React.FC<MediaVideoProps> = ({
   isLocal = false,
   mirror = false,
   className = '',
-  onAudioAutoplayBlocked,
-  audioUnlockSignal = 0,
+  onRegisterRemoteVideo,
+  onLocalVideoReady,
 }) => {
-  const ref = useRef<HTMLVideoElement | null>(null);
+  const internalRef = useRef<HTMLVideoElement | null>(null);
+
+  const assignRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      internalRef.current = el;
+      if (!isLocal && onRegisterRemoteVideo) {
+        onRegisterRemoteVideo(el);
+      }
+    },
+    [isLocal, onRegisterRemoteVideo]
+  );
 
   useEffect(() => {
-    const el = ref.current;
+    const el = internalRef.current;
     if (!el) return;
 
     if (isLocal) {
       el.muted = true;
       el.defaultMuted = true;
       el.volume = 0;
-    }
 
-    if (el.srcObject !== stream) {
-      el.srcObject = stream;
-    }
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
+      }
 
-    if (!stream) {
-      onAudioAutoplayBlocked?.(false);
-      return;
-    }
-
-    if (isLocal) {
-      el.play().catch(() => {});
-      return;
-    }
-
-    el.muted = false;
-    el.volume = 1;
-    el.play()
-      .then(() => {
-        onAudioAutoplayBlocked?.(false);
-      })
-      .catch(() => {
-        el.muted = true;
-        onAudioAutoplayBlocked?.(true);
+      if (stream) {
         el.play().catch(() => {});
-      });
-  }, [stream, isLocal, onAudioAutoplayBlocked]);
+      }
+      return;
+    }
 
-  useEffect(() => {
-    if (isLocal || audioUnlockSignal === 0) return;
-    const el = ref.current;
-    if (!el || !stream) return;
-    el.muted = false;
-    el.volume = 1;
-    el.play()
-      .then(() => {
-        onAudioAutoplayBlocked?.(false);
-      })
-      .catch(() => {
-        onAudioAutoplayBlocked?.(true);
-      });
-  }, [audioUnlockSignal, isLocal, stream, onAudioAutoplayBlocked]);
+    // Remote video: register directly & trigger immediate play with muted autoplay fallback
+    if (onRegisterRemoteVideo) {
+      onRegisterRemoteVideo(el);
+    } else if (el.srcObject !== stream) {
+      el.srcObject = stream;
+      if (stream) {
+        el.play().catch(() => {
+          el.muted = true;
+          el.play().catch(() => {});
+        });
+      }
+    }
+  }, [stream, isLocal, onRegisterRemoteVideo]);
 
   return (
     <video
-      ref={ref}
+      ref={assignRef}
       autoPlay
       playsInline
       muted={isLocal}
-      className={`w-full h-full object-cover ${mirror ? 'scale-x-[-1]' : ''} ${className}`}
+      controls={false}
+      disablePictureInPicture
+      disableRemotePlayback
+      poster={TRANSPARENT_VIDEO_POSTER}
+      onLoadedMetadata={isLocal ? onLocalVideoReady : undefined}
+      onPlaying={isLocal ? onLocalVideoReady : undefined}
+      className={`w-full h-full object-cover bg-black block ${mirror ? 'scale-x-[-1]' : ''} ${className}`}
     />
   );
 };
@@ -126,6 +127,10 @@ interface VideoStageProps {
   wsConnected: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remoteAudioBlocked: boolean;
+  onUnlockRemoteAudio: () => void;
+  onRegisterRemoteVideo: (el: HTMLVideoElement | null) => void;
+  onLocalVideoReady: () => void;
   mediaError: string | null;
   isCameraSwitching: boolean;
   isMicMuted: boolean;
@@ -160,6 +165,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   wsConnected,
   localStream,
   remoteStream,
+  remoteAudioBlocked,
+  onUnlockRemoteAudio,
+  onRegisterRemoteVideo,
+  onLocalVideoReady,
   mediaError,
   isCameraSwitching,
   isMicMuted,
@@ -174,17 +183,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   ruggedFrameEnabled,
   onToggleRuggedFrame,
 }) => {
-  const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
-  const [audioUnlockSignal, setAudioUnlockSignal] = useState(0);
-
-  const handleAudioBlocked = useCallback((blocked: boolean) => {
-    setRemoteAudioBlocked(blocked);
-  }, []);
-
-  const handleUnlockAudio = useCallback(() => {
-    setAudioUnlockSignal((n) => n + 1);
-  }, []);
-
   const hostIpOnly = (discoveredHost || hostDisplay).split(':')[0] || 'LAN';
   const remoteCallsign =
     role === 'host'
@@ -199,28 +197,35 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       ? `COMMAND POST (${localIp || 'HOST'})`
       : `CABIN FDC (${localIp || 'CLIENT'})`;
 
-  const hasLocalVideo = Boolean(
-    localStream &&
-      localStream.getVideoTracks().some((t) => t.readyState === 'live') &&
-      !isCamOff &&
-      !isCameraSwitching
+  // Keep <video> mounted whenever a live track exists so onLoadedMetadata / onPlaying fire immediately
+  const hasLiveLocalTrack = Boolean(
+    localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live') && !isCamOff
   );
   const hasRemoteVideo = Boolean(remoteStream && remoteStream.getTracks().length > 0);
   const mirrorLocal = facingMode === 'user';
 
-  useEffect(() => {
-    if (!hasRemoteVideo) {
-      setRemoteAudioBlocked(false);
-    }
-  }, [hasRemoteVideo]);
-
   const fpsDisplay = linkStats.fps !== null ? String(linkStats.fps) : '--';
   const latencyDisplay =
     linkStats.latencyMs !== null ? `${linkStats.latencyMs}ms` : '--';
-  const telemetryLine = `FPS: ${fpsDisplay} / LATENCY: ${latencyDisplay} / LAN ONLY`;
+  const telemetryLine = `FPS: ${fpsDisplay} / LATENCY: ${latencyDisplay} (LAN ONLY)`;
+
+  const renderLocalSwitchingOverlay = (isSmall: boolean) => (
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/75 text-center px-2">
+      <Loader2
+        className={`${isSmall ? 'w-4 h-4' : 'w-8 h-8'} text-emerald-400 animate-spin`}
+      />
+      <span
+        className={`font-mono uppercase mt-1 ${
+          isSmall ? 'text-[8px]' : 'text-xs'
+        } text-emerald-200`}
+      >
+        Ganti lensa...
+      </span>
+    </div>
+  );
 
   const renderLocalPlaceholder = (isSmall: boolean) => (
-    <div className="w-full h-full flex flex-col items-center justify-center bg-[#060d09] text-slate-400 px-2 text-center">
+    <div className="w-full h-full flex flex-col items-center justify-center bg-black text-slate-400 px-2 text-center">
       {isCameraSwitching ? (
         <>
           <Loader2
@@ -254,7 +259,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           />
           <span
             className={`mt-1 leading-tight ${
-              isSmall ? 'text-[8.5px]' : 'text-xs'
+              isSmall ? 'text-[8px]' : 'text-xs'
             } text-slate-400 line-clamp-2`}
           >
             {mediaError
@@ -271,7 +276,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 void onRetryLocalMedia();
               }}
               className={`mt-1 rounded border border-emerald-400/60 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 font-medium cursor-pointer transition-colors ${
-                isSmall ? 'px-1.5 py-0.5 text-[8.5px]' : 'px-3 py-1 text-xs'
+                isSmall ? 'px-1.5 py-0.5 text-[8px]' : 'px-3 py-1 text-xs'
               }`}
             >
               Aktifkan
@@ -282,12 +287,30 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     </div>
   );
 
+  const renderLocalFeed = (isSmall: boolean) => (
+    <div className="relative w-full h-full bg-black overflow-hidden">
+      {hasLiveLocalTrack ? (
+        <>
+          <MediaVideo
+            stream={localStream}
+            isLocal
+            mirror={mirrorLocal}
+            onLocalVideoReady={onLocalVideoReady}
+          />
+          {isCameraSwitching && renderLocalSwitchingOverlay(isSmall)}
+        </>
+      ) : (
+        renderLocalPlaceholder(isSmall)
+      )}
+    </div>
+  );
+
   const renderAudioUnlockBanner = () =>
     hasRemoteVideo && remoteAudioBlocked ? (
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30">
         <button
           type="button"
-          onClick={handleUnlockAudio}
+          onClick={onUnlockRemoteAudio}
           className="min-h-[44px] px-4 sm:px-5 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold uppercase tracking-[0.06em] text-xs sm:text-sm shadow-[0_8px_28px_rgba(0,0,0,0.85)] border-2 border-amber-200 flex items-center gap-2 cursor-pointer transition-transform active:scale-[0.97] whitespace-nowrap"
         >
           <Volume2 className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
@@ -297,7 +320,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     ) : null;
 
   const renderCornerTools = () => (
-    <div className="flex items-center gap-1 mt-1 pointer-events-auto">
+    <div className="flex items-center gap-1 mt-1.5 pointer-events-auto">
       {/* Compact quick station role switch in corner */}
       <button
         type="button"
@@ -397,72 +420,66 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     onRefreshConnection,
   };
 
+  const pipHeaderLabel = mainShowsLocal
+    ? role === 'host'
+      ? 'CABIN FDC (LAWAN)'
+      : 'COMMAND POST (LAWAN)'
+    : localCallsign;
+
   return (
     <main className="flex-1 min-h-0 w-full px-2 sm:px-3.5 pt-1.5 pb-1 bg-[#050907] flex flex-col">
       {/* Clean Thin Emerald-Green Corner-Framed Video Stage */}
-      <div className="relative flex-1 min-h-0 w-full border border-emerald-500/40 bg-[#040806] overflow-hidden">
+      <div className="relative flex-1 min-h-0 w-full border border-emerald-500/40 bg-black overflow-hidden">
         <TacticalCornerFrame />
 
         {layoutMode === 'split' ? (
           <div className="relative h-full w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-emerald-500/35">
             {/* Remote Cabin Pane */}
-            <section className="relative h-full w-full overflow-hidden">
+            <section className="relative h-full w-full overflow-hidden bg-black">
               {hasRemoteVideo ? (
                 <MediaVideo
                   stream={remoteStream}
                   isLocal={false}
-                  onAudioAutoplayBlocked={handleAudioBlocked}
-                  audioUnlockSignal={audioUnlockSignal}
+                  onRegisterRemoteVideo={onRegisterRemoteVideo}
                 />
               ) : (
                 <StandbyOverlay {...standbyProps} compact />
               )}
-              <div className="pointer-events-none absolute top-2 left-3 z-20 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+              <div className="pointer-events-none absolute top-3 left-4 max-w-[70%] truncate z-20 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
                 {remoteCallsign}
               </div>
-              <div className="pointer-events-none absolute bottom-1.5 left-3 z-20 font-mono text-[10px] text-emerald-300 drop-shadow">
+              <div className="pointer-events-none absolute bottom-2 left-4 z-20 font-mono text-[10px] text-emerald-300 drop-shadow">
                 {hasRemoteVideo ? '● LIVE P2P' : '● STANDBY'}
               </div>
               {renderAudioUnlockBanner()}
             </section>
 
             {/* Local Cabin Pane (strictly muted) */}
-            <section className="relative h-full w-full overflow-hidden">
-              {hasLocalVideo ? (
-                <MediaVideo stream={localStream} isLocal mirror={mirrorLocal} />
-              ) : (
-                renderLocalPlaceholder(false)
-              )}
-              <div className="pointer-events-none absolute top-2 left-3 z-20 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-amber-200 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-                {localCallsign}
+            <section className="relative h-full w-full overflow-hidden bg-black">
+              {renderLocalFeed(false)}
+              {/* Bottom-left local label so top-right FPS/LATENCY never collides on narrow panes */}
+              <div className="pointer-events-none absolute bottom-2 left-4 z-20 inline-flex items-center gap-1.5 rounded bg-slate-950/80 border border-emerald-500/35 px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-[11px] sm:text-xs text-amber-200">
+                <span>{localCallsign}</span>
+                {isMicMuted && <MicOff className="w-3 h-3 text-rose-400 shrink-0" />}
               </div>
-              <div className="pointer-events-none absolute top-2 right-3 z-20 flex flex-col items-end">
-                <span className="font-display tabular-nums tracking-[0.04em] text-[10px] sm:text-[11px] text-white/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] whitespace-nowrap">
+              <div className="pointer-events-none absolute top-3 right-4 z-20 flex flex-col items-end">
+                <span className="rounded bg-slate-950/75 border border-emerald-500/30 px-2 py-0.5 font-display tabular-nums tracking-[0.04em] text-[9.5px] sm:text-[11px] leading-none text-emerald-100 whitespace-nowrap">
                   {telemetryLine}
                 </span>
                 {renderCornerTools()}
               </div>
-              <div className="pointer-events-none absolute bottom-1.5 left-3 z-20 flex items-center gap-1.5 font-mono text-[10px] text-slate-200 drop-shadow">
-                <span>KAMERA LOKAL</span>
-                {isMicMuted && <MicOff className="w-3 h-3 text-rose-400" />}
-              </div>
             </section>
           </div>
         ) : (
-          /* Default Fullscreen Remote Video + Clickable Bottom-Right PiP */
-          <div className="relative h-full w-full overflow-hidden">
+          /* Default Fullscreen Remote Video + Self-Contained Bottom-Right PiP */
+          <div className="relative h-full w-full overflow-hidden bg-black">
             {mainShowsLocal ? (
-              hasLocalVideo ? (
-                <MediaVideo stream={localStream} isLocal mirror={mirrorLocal} />
-              ) : (
-                renderLocalPlaceholder(false)
-              )
+              renderLocalFeed(false)
             ) : hasRemoteVideo ? (
               <MediaVideo
                 stream={remoteStream}
                 isLocal={false}
-                onAudioAutoplayBlocked={handleAudioBlocked}
-                audioUnlockSignal={audioUnlockSignal}
+                onRegisterRemoteVideo={onRegisterRemoteVideo}
               />
             ) : (
               <StandbyOverlay {...standbyProps} />
@@ -471,20 +488,20 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             {/* Top Subtle Scrim for Label Legibility */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/65 via-black/20 to-transparent z-10"
+              className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent z-10"
             />
 
-            {/* Top-Left Feed Label */}
-            <div className="pointer-events-none absolute top-2 sm:top-2.5 left-3 sm:left-4 z-20">
-              <div className="font-display font-bold uppercase tracking-[0.03em] text-[14px] sm:text-[18px] lg:text-[20px] leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)]">
+            {/* Top-Left Feed Label (clamped so it never crosses top-right telemetry) */}
+            <div className="pointer-events-none absolute top-3 left-4 max-w-[46%] sm:max-w-[54%] z-20">
+              <div className="font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)] truncate">
                 {mainShowsLocal ? localFullCallsign : remoteCallsign}
               </div>
             </div>
 
-            {/* Top-Right Compact Telemetry + Quick Corner Controls */}
-            <div className="pointer-events-none absolute top-2 sm:top-2.5 right-3 sm:right-4 z-20 flex flex-col items-end">
+            {/* Top-Right Compact FPS / LATENCY (top-3 right-4) + Corner Tools */}
+            <div className="pointer-events-none absolute top-3 right-4 z-20 flex flex-col items-end">
               {hasRemoteVideo && (
-                <div className="font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9.5px] sm:text-[11.5px] leading-none text-white/95 drop-shadow-[0_2px_5px_rgba(0,0,0,0.98)] whitespace-nowrap">
+                <div className="rounded bg-slate-950/75 border border-emerald-500/30 px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-emerald-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] whitespace-nowrap">
                   {telemetryLine}
                 </div>
               )}
@@ -493,14 +510,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
             {renderAudioUnlockBanner()}
 
-            {/* Bottom-Right Picture-in-Picture (PiP) — Click to Swap */}
-            <div className="absolute bottom-2.5 right-2.5 sm:bottom-3.5 sm:right-4 z-20 flex flex-col items-end">
-              <div className="pointer-events-none mb-0.5 sm:mb-1 font-display font-bold uppercase tracking-[0.03em] text-[10px] sm:text-[12px] leading-none text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.98)] whitespace-nowrap">
-                {mainShowsLocal
-                  ? `${remoteCallsign.split(' ')[0]} ${remoteCallsign.split(' ')[1]}`
-                  : localCallsign}
-              </div>
-
+            {/* Bottom-Right Picture-in-Picture (PiP) — Label neatly INSIDE the PiP header bar */}
+            <div className="absolute bottom-3 right-4 sm:bottom-4 sm:right-4 z-20">
               <div
                 role="button"
                 tabIndex={0}
@@ -513,40 +524,41 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 }}
                 aria-label="Tukar tampilan layar penuh antara kamera lokal dan kabin lawan"
                 title="Klik untuk menukar layar penuh"
-                className="group relative w-[112px] sm:w-[152px] lg:w-[188px] aspect-video overflow-hidden rounded-sm border-2 border-emerald-400/80 bg-[#060c09] shadow-[0_8px_24px_rgba(0,0,0,0.9)] cursor-pointer transition-transform duration-150 hover:border-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                className="group w-[124px] sm:w-[164px] lg:w-[200px] overflow-hidden rounded border-2 border-emerald-400/80 bg-black shadow-[0_8px_24px_rgba(0,0,0,0.92)] cursor-pointer transition-transform duration-150 hover:border-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 flex flex-col"
               >
-                {mainShowsLocal ? (
-                  hasRemoteVideo ? (
-                    <MediaVideo
-                      stream={remoteStream}
-                      isLocal={false}
-                      onAudioAutoplayBlocked={handleAudioBlocked}
-                      audioUnlockSignal={audioUnlockSignal}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center bg-[#060d09] text-center px-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-status-blink" />
-                      <span className="mt-1 font-mono text-[8.5px] text-amber-300 uppercase">
-                        STANDBY LAWAN
-                      </span>
-                    </div>
-                  )
-                ) : hasLocalVideo ? (
-                  <MediaVideo stream={localStream} isLocal mirror={mirrorLocal} />
-                ) : (
-                  renderLocalPlaceholder(true)
-                )}
-
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-black/90 via-black/45 to-transparent flex items-end justify-between px-1.5 sm:px-2 pb-1">
-                  <span className="font-display font-semibold uppercase tracking-[0.04em] text-[8.5px] sm:text-[10px] leading-none text-white truncate">
-                    {mainShowsLocal ? 'KABIN LAWAN' : 'KAMERA LOKAL'}
+                {/* Internal PiP Header Bar (prevents COMMAND POST (LOKAL) from colliding with top-right FPS/LATENCY) */}
+                <div className="pointer-events-none shrink-0 bg-slate-950/95 border-b border-emerald-500/40 px-1.5 sm:px-2 py-0.5 sm:py-1 flex items-center justify-between gap-1">
+                  <span className="font-display font-bold uppercase tracking-[0.035em] text-[8px] sm:text-[10px] leading-none text-emerald-100 truncate">
+                    {pipHeaderLabel}
                   </span>
-                  <span className="flex items-center gap-1 shrink-0 text-emerald-200/90 group-hover:text-white transition-colors">
+                  <span className="flex items-center gap-1 shrink-0 text-emerald-300/90 group-hover:text-white transition-colors">
                     {!mainShowsLocal && isMicMuted && (
                       <MicOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-400" />
                     )}
                     <ArrowLeftRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                   </span>
+                </div>
+
+                {/* PiP 16:9 Video Viewport */}
+                <div className="relative w-full aspect-video bg-black overflow-hidden">
+                  {mainShowsLocal ? (
+                    hasRemoteVideo ? (
+                      <MediaVideo
+                        stream={remoteStream}
+                        isLocal={false}
+                        onRegisterRemoteVideo={onRegisterRemoteVideo}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-black text-center px-2">
+                        <span className="w-2 h-2 rounded-full bg-amber-400 animate-status-blink" />
+                        <span className="mt-1 font-mono text-[8px] text-amber-300 uppercase">
+                          STANDBY LAWAN
+                        </span>
+                      </div>
+                    )
+                  ) : (
+                    renderLocalFeed(true)
+                  )}
                 </div>
               </div>
             </div>

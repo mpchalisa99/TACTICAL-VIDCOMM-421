@@ -67,8 +67,10 @@ const STORAGE_LAYOUT_KEY = 'vidcomm421.layout';
 
 const RECONNECT_INTERVAL_MS = 2000;
 const PRESENCE_INTERVAL_MS = 4000;
-const CAMERA_RELEASE_DELAY_MS = 180;
-const CAMERA_RETRY_DELAY_MS = 360;
+/** Mandatory 300ms delay after stopping tracks so Android Camera2 HAL releases hardware */
+const CAMERA_RELEASE_DELAY_MS = 300;
+const CAMERA_RETRY_DELAY_MS = 400;
+const CAMERA_ACQUIRE_TIMEOUT_MS = 8500;
 
 /**
  * Pure offline LAN P2P RTCPeerConnection configuration:
@@ -82,6 +84,24 @@ const OFFLINE_RTC_CONFIG: RTCConfiguration = {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new DOMException(`${label} timed out`, 'AbortError'));
+    }, ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 function readStoredRole(): CabinRole {
@@ -173,6 +193,10 @@ export interface UseTacticalVidcommResult {
   connectedSince: number | null;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remoteAudioBlocked: boolean;
+  unlockRemoteAudio: () => void;
+  registerRemoteVideoElement: (el: HTMLVideoElement | null) => void;
+  markLocalVideoReady: () => void;
   mediaError: string | null;
   isCameraSwitching: boolean;
   isMicMuted: boolean;
@@ -214,6 +238,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteAudioBlocked, setRemoteAudioBlocked] = useState<boolean>(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [isCameraSwitching, setIsCameraSwitching] = useState(false);
   const [isMicMuted, setIsMicMuted] = useState(false);
@@ -233,6 +258,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const priorityManualHostRef = useRef<string | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
+  const remoteVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const audioUnlockedByUserRef = useRef<boolean>(false);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
@@ -334,43 +361,130 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     }
   }, [localStream, runLocalIpDetection]);
 
-  const syncTracksToPeerConnection = useCallback(async (stream: MediaStream | null) => {
-    const pc = pcRef.current;
-    if (!pc || pc.signalingState === 'closed' || !stream) return;
+  const forcePlayRemoteVideo = useCallback(
+    (el: HTMLVideoElement | null, stream: MediaStream | null) => {
+      if (!el || !stream) return;
 
-    const newVideo = stream.getVideoTracks()[0] ?? null;
-    const newAudio = stream.getAudioTracks()[0] ?? null;
-
-    const transceivers = pc.getTransceivers();
-    const videoTransceiver = transceivers.find(
-      (t) => t.sender.track?.kind === 'video' || t.receiver.track?.kind === 'video'
-    );
-    const audioTransceiver = transceivers.find(
-      (t) => t.sender.track?.kind === 'audio' || t.receiver.track?.kind === 'audio'
-    );
-
-    if (newAudio) {
-      if (audioTransceiver) {
-        if (audioTransceiver.direction === 'recvonly') {
-          audioTransceiver.direction = 'sendrecv';
-        }
-        await audioTransceiver.sender.replaceTrack(newAudio).catch(() => {});
-      } else {
-        pc.addTrack(newAudio, stream);
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
       }
-    }
 
-    if (newVideo) {
-      if (videoTransceiver) {
-        if (videoTransceiver.direction === 'recvonly') {
-          videoTransceiver.direction = 'sendrecv';
-        }
-        await videoTransceiver.sender.replaceTrack(newVideo).catch(() => {});
-      } else {
-        pc.addTrack(newVideo, stream);
+      el.autoplay = true;
+      el.playsInline = true;
+      el.muted = false;
+      el.volume = 1;
+
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (mountedRef.current) {
+              setRemoteAudioBlocked(false);
+            }
+          })
+          .catch(() => {
+            // Autoplay with audio was blocked: mute & play immediately so video appears right away
+            el.muted = true;
+            if (mountedRef.current) {
+              setRemoteAudioBlocked(!audioUnlockedByUserRef.current);
+            }
+            el.play().catch(() => {});
+          });
       }
+    },
+    []
+  );
+
+  const registerRemoteVideoElement = useCallback(
+    (el: HTMLVideoElement | null) => {
+      remoteVideoElRef.current = el;
+      if (el && remoteStreamRef.current && remoteStreamRef.current.getTracks().length > 0) {
+        forcePlayRemoteVideo(el, remoteStreamRef.current);
+      }
+    },
+    [forcePlayRemoteVideo]
+  );
+
+  const unlockRemoteAudio = useCallback(() => {
+    audioUnlockedByUserRef.current = true;
+    setRemoteAudioBlocked(false);
+    const el = remoteVideoElRef.current;
+    if (!el) return;
+    el.muted = false;
+    el.volume = 1;
+    if (el.paused) {
+      el.play().catch(() => {
+        el.muted = true;
+        audioUnlockedByUserRef.current = false;
+        if (mountedRef.current) {
+          setRemoteAudioBlocked(true);
+        }
+        el.play().catch(() => {});
+      });
     }
   }, []);
+
+  const markLocalVideoReady = useCallback(() => {
+    if (mountedRef.current) {
+      setIsCameraSwitching(false);
+    }
+  }, []);
+
+  const syncTracksToPeerConnection = useCallback(
+    async (stream: MediaStream | null, preferAddTrack = false) => {
+      const pc = pcRef.current;
+      if (!pc || pc.signalingState === 'closed' || !stream) return;
+
+      const newVideo = stream.getVideoTracks()[0] ?? null;
+      const newAudio = stream.getAudioTracks()[0] ?? null;
+
+      const transceivers = pc.getTransceivers();
+      const videoTransceiver = transceivers.find(
+        (t) => t.sender.track?.kind === 'video' || t.receiver.track?.kind === 'video'
+      );
+      const audioTransceiver = transceivers.find(
+        (t) => t.sender.track?.kind === 'audio' || t.receiver.track?.kind === 'audio'
+      );
+
+      if (newAudio) {
+        if (audioTransceiver && audioTransceiver.sender.track) {
+          if (audioTransceiver.direction === 'recvonly') {
+            audioTransceiver.direction = 'sendrecv';
+          }
+          await audioTransceiver.sender.replaceTrack(newAudio).catch(() => {});
+          audioTransceiver.sender.setStreams?.(stream);
+        } else if (preferAddTrack || !audioTransceiver) {
+          // Unified Plan: pc.addTrack binds to existing recvonly transceiver & populates a=msid for event.streams[0]
+          pc.addTrack(newAudio, stream);
+        } else {
+          if (audioTransceiver.direction === 'recvonly') {
+            audioTransceiver.direction = 'sendrecv';
+          }
+          await audioTransceiver.sender.replaceTrack(newAudio).catch(() => {});
+          audioTransceiver.sender.setStreams?.(stream);
+        }
+      }
+
+      if (newVideo) {
+        if (videoTransceiver && videoTransceiver.sender.track) {
+          if (videoTransceiver.direction === 'recvonly') {
+            videoTransceiver.direction = 'sendrecv';
+          }
+          await videoTransceiver.sender.replaceTrack(newVideo).catch(() => {});
+          videoTransceiver.sender.setStreams?.(stream);
+        } else if (preferAddTrack || !videoTransceiver) {
+          pc.addTrack(newVideo, stream);
+        } else {
+          if (videoTransceiver.direction === 'recvonly') {
+            videoTransceiver.direction = 'sendrecv';
+          }
+          await videoTransceiver.sender.replaceTrack(newVideo).catch(() => {});
+          videoTransceiver.sender.setStreams?.(stream);
+        }
+      }
+    },
+    []
+  );
 
   const closeActiveWebSocket = useCallback(() => {
     if (scanAbortRef.current) {
@@ -422,7 +536,11 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     setConnectedSince(null);
     if (resetRemote) {
       remoteStreamRef.current = null;
+      if (remoteVideoElRef.current) {
+        remoteVideoElRef.current.srcObject = null;
+      }
       setRemoteStream(null);
+      setRemoteAudioBlocked(false);
       setIsSwapped(false);
     }
   }, []);
@@ -512,21 +630,37 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       }
 
       pc.ontrack = (event) => {
-        const [stream] = event.streams;
-        if (stream) {
-          stream.getTracks().forEach((track) => {
+        const eventStream = event.streams && event.streams[0] ? event.streams[0] : null;
+        if (eventStream) {
+          eventStream.getTracks().forEach((track) => {
             if (!incoming.getTracks().some((t) => t.id === track.id)) {
               incoming.addTrack(track);
             }
           });
-        } else if (event.track) {
-          if (!incoming.getTracks().some((t) => t.id === event.track.id)) {
-            incoming.addTrack(event.track);
-          }
         }
-        const cloned = new MediaStream(incoming.getTracks());
-        remoteStreamRef.current = cloned;
-        setRemoteStream(cloned);
+        if (event.track && !incoming.getTracks().some((t) => t.id === event.track.id)) {
+          incoming.addTrack(event.track);
+        }
+
+        // Prefer event.streams[0] directly when it contains all received tracks; else merged MediaStream
+        const activeStream =
+          eventStream &&
+          incoming.getTracks().every((t) => eventStream.getTracks().some((et) => et.id === t.id))
+            ? eventStream
+            : new MediaStream(incoming.getTracks());
+
+        remoteStreamRef.current = activeStream;
+        setRemoteStream(activeStream);
+
+        // Explicitly bind srcObject & trigger play() immediately (with muted autoplay fallback)
+        forcePlayRemoteVideo(remoteVideoElRef.current, activeStream);
+
+        if (event.track) {
+          event.track.onunmute = () => {
+            const currentStream = remoteStreamRef.current ?? activeStream;
+            forcePlayRemoteVideo(remoteVideoElRef.current, currentStream);
+          };
+        }
       };
 
       pc.onicecandidate = (event) => {
@@ -592,7 +726,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
       return pc;
     },
-    [attachLocalTracksToPeer, closePeerConnection, sendSignal]
+    [attachLocalTracksToPeer, closePeerConnection, forcePlayRemoteVideo, sendSignal]
   );
 
   const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
@@ -621,6 +755,10 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     try {
       setLinkStatus('negotiating');
       setLocalCandidates([]);
+      // Wait briefly if initial local camera acquisition is finishing so addTrack() runs before createOffer()
+      if (!localStreamRef.current) {
+        await Promise.race([cameraLockRef.current.catch(() => null), sleep(1200)]);
+      }
       const pc = createPeerConnection(true);
       const offer = await pc.createOffer({
         offerToReceiveAudio: true,
@@ -682,12 +820,17 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         try {
           setLinkStatus('negotiating');
           setLocalCandidates([]);
+          // Wait briefly if initial local camera acquisition is finishing so addTrack() runs before createAnswer()
+          if (!localStreamRef.current) {
+            await Promise.race([cameraLockRef.current.catch(() => null), sleep(1200)]);
+          }
           const pc = createPeerConnection(false);
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          // Attach local audio & video tracks via pc.addTrack BEFORE createAnswer()
+          await syncTracksToPeerConnection(localStreamRef.current, true);
           for (const tr of pc.getTransceivers()) {
             if (tr.direction === 'recvonly') tr.direction = 'sendrecv';
           }
-          await syncTracksToPeerConnection(localStreamRef.current);
           await flushPendingIce(pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
@@ -735,16 +878,19 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   );
 
   /**
-   * Serialized Single-Owner Camera Acquisition (prevents Android Camera2 NotReadableError).
+   * Serialized Single-Owner Local Camera Starter (`startLocalCamera`).
+   * Stops ALL previous tracks and waits 300ms before calling `getUserMedia`
+   * so Android Camera2 HAL never stays locked or stuck on "GANTI LENSA...".
    */
-  const acquireLocalMedia = useCallback(
+  const startLocalCamera = useCallback(
     async (
       requestedFacing: FacingMode,
-      options?: { videoOnlySwap?: boolean; forceReopen?: boolean }
+      options?: { forceReopen?: boolean }
     ): Promise<MediaStream | null> => {
       const task = async (): Promise<MediaStream | null> => {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           if (mountedRef.current) {
+            setIsCameraSwitching(false);
             setMediaError('Akses kamera & mikrofon belum tersedia pada WebView ini.');
           }
           return null;
@@ -760,78 +906,101 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           !options?.forceReopen &&
           existing &&
           existingVideo &&
-          facingModeRef.current === requestedFacing &&
-          (options?.videoOnlySwap || existingAudio)
+          existingAudio &&
+          facingModeRef.current === requestedFacing
         ) {
+          if (mountedRef.current) {
+            setIsCameraSwitching(false);
+          }
           return existing;
         }
 
         if (mountedRef.current) {
-          setIsCameraSwitching(true);
+          setIsCameraSwitching(Boolean(existing || options?.forceReopen));
           setMediaError(null);
         }
 
-        if (existingVideo) {
-          try {
-            existingVideo.stop();
-          } catch {
-            // ignore
-          }
+        // Stop ALL tracks of previous stream & pause 300ms so Android releases camera hardware
+        if (existing) {
+          existing.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // ignore stop error
+            }
+          });
+          localStreamRef.current = null;
           await sleep(CAMERA_RELEASE_DELAY_MS);
         }
 
-        const needAudio = !existingAudio;
-        const videoConstraints: MediaTrackConstraints = {
-          facingMode: { ideal: requestedFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 24, max: 30 },
-        };
-        const audioConstraints: MediaTrackConstraints | boolean = needAudio
-          ? {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            }
-          : false;
-
-        const openOnce = async (relaxed: boolean): Promise<MediaStream> => {
-          if (relaxed) {
-            try {
-              return await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: requestedFacing },
-                audio: needAudio,
-              });
-            } catch {
-              try {
-                return await navigator.mediaDevices.getUserMedia({
-                  video: true,
-                  audio: needAudio,
-                });
-              } catch {
-                return await navigator.mediaDevices.getUserMedia({
-                  video: true,
-                  audio: false,
-                });
-              }
-            }
+        const openOnce = async (mode: 'hd' | 'facing' | 'any' | 'video-only'): Promise<MediaStream> => {
+          if (mode === 'hd') {
+            return await withTimeout(
+              navigator.mediaDevices.getUserMedia({
+                video: {
+                  facingMode: { ideal: requestedFacing },
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                  frameRate: { ideal: 24, max: 30 },
+                },
+                audio: {
+                  echoCancellation: true,
+                  noiseSuppression: true,
+                  autoGainControl: true,
+                },
+              }),
+              CAMERA_ACQUIRE_TIMEOUT_MS,
+              'getUserMedia(hd)'
+            );
           }
-          return await navigator.mediaDevices.getUserMedia({
-            video: videoConstraints,
-            audio: audioConstraints,
-          });
+          if (mode === 'facing') {
+            return await withTimeout(
+              navigator.mediaDevices.getUserMedia({
+                video: { facingMode: requestedFacing },
+                audio: true,
+              }),
+              CAMERA_ACQUIRE_TIMEOUT_MS,
+              'getUserMedia(facing)'
+            );
+          }
+          if (mode === 'any') {
+            return await withTimeout(
+              navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: true,
+              }),
+              CAMERA_ACQUIRE_TIMEOUT_MS,
+              'getUserMedia(any)'
+            );
+          }
+          return await withTimeout(
+            navigator.mediaDevices.getUserMedia({
+              video: { facingMode: requestedFacing },
+              audio: false,
+            }),
+            CAMERA_ACQUIRE_TIMEOUT_MS,
+            'getUserMedia(video-only)'
+          );
         };
 
         try {
           let fresh: MediaStream;
           try {
-            fresh = await openOnce(false);
+            fresh = await openOnce('hd');
           } catch (firstErr) {
             const firstDom = firstErr as DOMException | undefined;
             if (firstDom?.name === 'NotReadableError' || firstDom?.name === 'AbortError') {
               await sleep(CAMERA_RETRY_DELAY_MS);
             }
-            fresh = await openOnce(true);
+            try {
+              fresh = await openOnce('facing');
+            } catch {
+              try {
+                fresh = await openOnce('any');
+              } catch {
+                fresh = await openOnce('video-only');
+              }
+            }
           }
 
           if (!mountedRef.current) {
@@ -839,27 +1008,22 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
             return null;
           }
 
-          const combinedTracks: MediaStreamTrack[] = [];
-          const newVideo = fresh.getVideoTracks()[0];
-          const newAudio = fresh.getAudioTracks()[0] ?? existingAudio;
+          fresh.getVideoTracks().forEach((t) => {
+            t.enabled = !isCamOffRef.current;
+          });
+          fresh.getAudioTracks().forEach((t) => {
+            t.enabled = !isMicMutedRef.current;
+          });
 
-          if (newVideo) {
-            newVideo.enabled = !isCamOffRef.current;
-            combinedTracks.push(newVideo);
-          }
-          if (newAudio) {
-            newAudio.enabled = !isMicMutedRef.current;
-            combinedTracks.push(newAudio);
-          }
-
-          const combined = new MediaStream(combinedTracks);
           facingModeRef.current = requestedFacing;
           setFacingMode(requestedFacing);
-          localStreamRef.current = combined;
-          setLocalStream(combined);
+          localStreamRef.current = fresh;
+          setLocalStream(fresh);
 
-          await syncTracksToPeerConnection(combined);
-          return combined;
+          // Seamlessly update active RTCPeerConnection via sender.replaceTrack()
+          await syncTracksToPeerConnection(fresh, false);
+
+          return fresh;
         } catch (err) {
           if (!mountedRef.current) return null;
           const domErr = err as DOMException | undefined;
@@ -870,7 +1034,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           } else {
             setMediaError('Kamera belum aktif. Ketuk Aktifkan.');
           }
-          return localStreamRef.current;
+          setLocalStream(null);
+          return null;
         } finally {
           if (mountedRef.current) {
             setIsCameraSwitching(false);
@@ -886,12 +1051,12 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   );
 
   useEffect(() => {
-    void acquireLocalMedia(facingModeRef.current);
+    void startLocalCamera(facingModeRef.current);
     return () => {
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     };
-  }, [acquireLocalMedia]);
+  }, [startLocalCamera]);
 
   // Automatic Screen Wake Lock API (keeps cabin Android tablets awake indefinitely)
   useEffect(() => {
@@ -1333,12 +1498,12 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
   const flipCamera = useCallback(async () => {
     const nextFacing: FacingMode = facingModeRef.current === 'user' ? 'environment' : 'user';
-    await acquireLocalMedia(nextFacing, { videoOnlySwap: true, forceReopen: true });
-  }, [acquireLocalMedia]);
+    await startLocalCamera(nextFacing, { forceReopen: true });
+  }, [startLocalCamera]);
 
   const retryLocalMedia = useCallback(async () => {
-    await acquireLocalMedia(facingModeRef.current, { forceReopen: true });
-  }, [acquireLocalMedia]);
+    await startLocalCamera(facingModeRef.current, { forceReopen: true });
+  }, [startLocalCamera]);
 
   const toggleSwap = useCallback(() => {
     setIsSwapped((prev) => !prev);
@@ -1430,6 +1595,10 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     connectedSince,
     localStream,
     remoteStream,
+    remoteAudioBlocked,
+    unlockRemoteAudio,
+    registerRemoteVideoElement,
+    markLocalVideoReady,
     mediaError,
     isCameraSwitching,
     isMicMuted,

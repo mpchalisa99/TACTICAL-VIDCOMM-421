@@ -128,6 +128,10 @@ export default function App() {
           wsConnected={vidcomm.wsConnected}
           localStream={vidcomm.localStream}
           remoteStream={vidcomm.remoteStream}
+          remoteAudioBlocked={vidcomm.remoteAudioBlocked}
+          onUnlockRemoteAudio={vidcomm.unlockRemoteAudio}
+          onRegisterRemoteVideo={vidcomm.registerRemoteVideoElement}
+          onLocalVideoReady={vidcomm.markLocalVideoReady}
           mediaError={vidcomm.mediaError}
           isCameraSwitching={vidcomm.isCameraSwitching}
           isMicMuted={vidcomm.isMicMuted}
