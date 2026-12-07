@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  decodePairingPacket,
-  encodePairingPacket,
+  compressSDP,
+  decompressSDP,
   extractHostCandidates,
 } from '../utils/sdpCodec';
 
@@ -202,6 +202,8 @@ export interface UseTacticalVidcommResult {
   toggleCam: () => void;
   flipCamera: () => Promise<void>;
   setCameraFacing: (target: FacingMode) => Promise<MediaStream | null>;
+  releaseLocalCamera: () => Promise<void>;
+  resumeLocalCamera: (target?: FacingMode) => Promise<MediaStream | null>;
   retryLocalMedia: () => Promise<void>;
   forceReconnect: () => void;
   disconnectCall: () => void;
@@ -1179,6 +1181,61 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     await acquireLocalMedia(nextFacing, { videoOnlySwap: true, forceReopen: true });
   }, [acquireLocalMedia]);
 
+  const releaseLocalCamera = useCallback(async (): Promise<void> => {
+    const task = async (): Promise<MediaStream | null> => {
+      const existing = localStreamRef.current;
+      if (existing) {
+        const videoTracks = existing.getVideoTracks();
+        videoTracks.forEach((track) => {
+          try {
+            track.stop();
+          } catch {
+            // ignore
+          }
+        });
+
+        const pc = pcRef.current;
+        if (pc && pc.signalingState !== 'closed') {
+          const videoSender = pc
+            .getSenders()
+            .find((s) => s.track?.kind === 'video');
+          if (videoSender) {
+            await videoSender.replaceTrack(null).catch(() => {});
+          }
+        }
+
+        const keptAudio = existing
+          .getAudioTracks()
+          .filter((t) => t.readyState === 'live');
+        const nextStream = keptAudio.length > 0 ? new MediaStream(keptAudio) : null;
+        localStreamRef.current = nextStream;
+        if (mountedRef.current) {
+          setLocalStream(nextStream);
+        }
+      }
+      if (mountedRef.current) {
+        setIsCameraSwitching(true);
+      }
+      // Allow strict Android Camera2 / MIUI / HyperOS HAL to fully unlock the lens
+      await sleep(240);
+      return localStreamRef.current;
+    };
+
+    const chained = cameraLockRef.current.then(task, task);
+    cameraLockRef.current = chained;
+    await chained;
+  }, []);
+
+  const resumeLocalCamera = useCallback(
+    async (target?: FacingMode): Promise<MediaStream | null> => {
+      // Wait briefly after html5-qrcode scanner.stop() finishes before opening call stream
+      await sleep(260);
+      const lens = target ?? facingModeRef.current;
+      return acquireLocalMedia(lens, { videoOnlySwap: true, forceReopen: true });
+    },
+    [acquireLocalMedia]
+  );
+
   const retryLocalMedia = useCallback(async () => {
     await acquireLocalMedia(facingModeRef.current, { forceReopen: true });
   }, [acquireLocalMedia]);
@@ -1259,7 +1316,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       if (!finalDesc?.sdp) {
         throw new Error('Gagal menghasilkan SDP Offer lokal.');
       }
-      const code = encodePairingPacket(finalDesc);
+      const code = compressSDP(finalDesc);
       const candidates = extractHostCandidates(finalDesc.sdp);
       setLocalCandidates(candidates);
       setManualPairing({
@@ -1309,7 +1366,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       });
 
       try {
-        const packet = decodePairingPacket(offerCode);
+        const packet = decompressSDP(offerCode);
         if (packet.type !== 'offer') {
           throw new Error(
             'Kode yang dipindai bukan OFFER (VC421:O:). Arahkan ke layar COMMAND POST (HOST).'
@@ -1331,7 +1388,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           throw new Error('Gagal menghasilkan SDP Answer lokal.');
         }
 
-        const code = encodePairingPacket(finalDesc);
+        const code = compressSDP(finalDesc);
         const candidates = extractHostCandidates(finalDesc.sdp);
         setLocalCandidates(candidates);
         setManualPairing({
@@ -1379,7 +1436,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         error: null,
         statusNote: 'QR ANSWER terbaca! Membuka jalur video 2 arah LAN P2P...',
       }));
-      const packet = decodePairingPacket(answerCode);
+      const packet = decompressSDP(answerCode);
       if (packet.type !== 'answer') {
         throw new Error(
           'Kode ini bukan ANSWER (VC421:A:). Pindai QR dari layar tablet CABIN FDC.'
@@ -1456,6 +1513,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     toggleCam,
     flipCamera,
     setCameraFacing,
+    releaseLocalCamera,
+    resumeLocalCamera,
     retryLocalMedia,
     forceReconnect,
     disconnectCall,

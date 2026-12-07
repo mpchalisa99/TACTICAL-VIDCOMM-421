@@ -19,18 +19,15 @@ interface RadarStandbyOverlayProps {
   reconnectAttempts: number;
   mixedContentBlocked: boolean;
   localStream: MediaStream | null;
-  facingMode: FacingMode;
-  isCameraSwitching: boolean;
-  mediaError: string | null;
   manualPairing: ManualPairingState;
   qrModalOpen: boolean;
   onCreateOffer: () => Promise<string | null>;
   onAcceptOfferCreateAnswer: (offerCode: string) => Promise<string | null>;
   onApplyAnswer: (answerCode: string) => Promise<boolean>;
   onResetManual: () => void;
-  onSetCameraFacing: (target: FacingMode) => Promise<MediaStream | null>;
-  onFlipCamera: () => Promise<void>;
-  onRetryLocalMedia: () => Promise<void>;
+  onReleaseLocalCamera: () => Promise<void>;
+  onResumeLocalCamera: (target?: FacingMode) => Promise<MediaStream | null>;
+  onOpenXiaomiHelp: () => void;
   onForceReconnect: () => void;
   onOpenQrPairing: () => void;
   compact?: boolean;
@@ -154,18 +151,15 @@ export const RadarStandbyOverlay: React.FC<RadarStandbyOverlayProps> = ({
   reconnectAttempts,
   mixedContentBlocked,
   localStream,
-  facingMode,
-  isCameraSwitching,
-  mediaError,
   manualPairing,
   qrModalOpen,
   onCreateOffer,
   onAcceptOfferCreateAnswer,
   onApplyAnswer,
   onResetManual,
-  onSetCameraFacing,
-  onFlipCamera,
-  onRetryLocalMedia,
+  onReleaseLocalCamera,
+  onResumeLocalCamera,
+  onOpenXiaomiHelp,
   onForceReconnect,
   onOpenQrPairing,
   compact = false,
@@ -217,7 +211,7 @@ export const RadarStandbyOverlay: React.FC<RadarStandbyOverlayProps> = ({
 
       {showInlineDirectQr ? (
         /* AUTO-SHOWN INLINE PANEL: OFFLINE PAIRING (TANPA SERVER) */
-        <div className="relative z-20 w-full h-full flex items-center justify-center pt-9 sm:pt-11 pb-[112px] sm:pb-6 sm:px-[118px] lg:px-[152px] min-h-0">
+        <div className="relative z-20 w-full h-full flex items-center justify-center pt-10 sm:pt-11 pb-[110px] sm:pb-5 px-1.5 sm:px-8 lg:px-20 xl:px-28 min-h-0 overflow-hidden">
           <DirectQrPairingPanel
             embedded
             role={role}
@@ -226,17 +220,14 @@ export const RadarStandbyOverlay: React.FC<RadarStandbyOverlayProps> = ({
             mixedContentBlocked={mixedContentBlocked}
             linkActive={linkStatus === 'active'}
             localStream={localStream}
-            facingMode={facingMode}
-            isCameraSwitching={isCameraSwitching}
-            mediaError={mediaError}
             manualPairing={manualPairing}
             onCreateOffer={onCreateOffer}
             onAcceptOfferCreateAnswer={onAcceptOfferCreateAnswer}
             onApplyAnswer={onApplyAnswer}
             onResetManual={onResetManual}
-            onSetCameraFacing={onSetCameraFacing}
-            onFlipCamera={onFlipCamera}
-            onRetryLocalMedia={onRetryLocalMedia}
+            onReleaseLocalCamera={onReleaseLocalCamera}
+            onResumeLocalCamera={onResumeLocalCamera}
+            onOpenXiaomiHelp={onOpenXiaomiHelp}
             onMinimize={() => setPanelMinimized(true)}
           />
         </div>

@@ -11,6 +11,7 @@ import {
   PictureInPicture2,
   QrCode,
   SlidersHorizontal,
+  Smartphone,
   VideoOff,
   Volume2,
 } from 'lucide-react';
@@ -136,14 +137,15 @@ interface VideoStageProps {
   qrModalOpen: boolean;
   onToggleSwap: () => void;
   onRetryLocalMedia: () => Promise<void>;
-  onSetCameraFacing: (target: FacingMode) => Promise<MediaStream | null>;
-  onFlipCamera: () => Promise<void>;
+  onReleaseLocalCamera: () => Promise<void>;
+  onResumeLocalCamera: (target?: FacingMode) => Promise<MediaStream | null>;
   onCreateOffer: () => Promise<string | null>;
   onAcceptOfferCreateAnswer: (offerCode: string) => Promise<string | null>;
   onApplyAnswer: (answerCode: string) => Promise<boolean>;
   onResetManual: () => void;
   onForceReconnect: () => void;
   onOpenQrPairing: () => void;
+  onOpenXiaomiHelp: () => void;
   onOpenSettings: () => void;
   showFrameToggle: boolean;
   ruggedFrameEnabled: boolean;
@@ -177,14 +179,15 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   qrModalOpen,
   onToggleSwap,
   onRetryLocalMedia,
-  onSetCameraFacing,
-  onFlipCamera,
+  onReleaseLocalCamera,
+  onResumeLocalCamera,
   onCreateOffer,
   onAcceptOfferCreateAnswer,
   onApplyAnswer,
   onResetManual,
   onForceReconnect,
   onOpenQrPairing,
+  onOpenXiaomiHelp,
   onOpenSettings,
   showFrameToggle,
   ruggedFrameEnabled,
@@ -333,6 +336,15 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       </button>
       <button
         type="button"
+        onClick={onOpenXiaomiHelp}
+        title="Info PWA Poco / Xiaomi (MIUI / HyperOS)"
+        aria-label="Buka panduan izin pintasan PWA Poco dan Xiaomi"
+        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-slate-950/80 border border-emerald-500/40 hover:border-amber-300 text-slate-200 hover:text-amber-200 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+      >
+        <Smartphone className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
         onClick={() => onLayoutModeChange(layoutMode === 'pip' ? 'split' : 'pip')}
         title={
           layoutMode === 'pip'
@@ -392,18 +404,15 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     reconnectAttempts,
     mixedContentBlocked,
     localStream,
-    facingMode,
-    isCameraSwitching,
-    mediaError,
     manualPairing,
     qrModalOpen,
     onCreateOffer,
     onAcceptOfferCreateAnswer,
     onApplyAnswer,
     onResetManual,
-    onSetCameraFacing,
-    onFlipCamera,
-    onRetryLocalMedia,
+    onReleaseLocalCamera,
+    onResumeLocalCamera,
+    onOpenXiaomiHelp,
     onForceReconnect,
     onOpenQrPairing,
   };

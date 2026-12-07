@@ -5,6 +5,7 @@ import { QrPairingModal } from './components/QrPairingModal';
 import { RuggedTabletFrame } from './components/RuggedTabletFrame';
 import { TacticalHeader } from './components/TacticalHeader';
 import { VideoStage } from './components/VideoStage';
+import { XiaomiHelpModal } from './components/XiaomiHelpModal';
 import { useDeviceStatus } from './hooks/useDeviceStatus';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { useTacticalVidcomm } from './hooks/useTacticalVidcomm';
@@ -39,6 +40,7 @@ export default function App() {
 
   const [qrOpen, setQrOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [xiaomiHelpOpen, setXiaomiHelpOpen] = useState(false);
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [framePref, setFramePref] = useState<boolean>(readInitialFramePref);
@@ -66,6 +68,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setQrOpen(false);
         setSettingsOpen(false);
+        setXiaomiHelpOpen(false);
         setIosGuideOpen(false);
       }
     };
@@ -136,14 +139,15 @@ export default function App() {
           qrModalOpen={qrOpen}
           onToggleSwap={vidcomm.toggleSwap}
           onRetryLocalMedia={vidcomm.retryLocalMedia}
-          onSetCameraFacing={vidcomm.setCameraFacing}
-          onFlipCamera={vidcomm.flipCamera}
+          onReleaseLocalCamera={vidcomm.releaseLocalCamera}
+          onResumeLocalCamera={vidcomm.resumeLocalCamera}
           onCreateOffer={vidcomm.createManualOffer}
           onAcceptOfferCreateAnswer={vidcomm.acceptManualOfferAndCreateAnswer}
           onApplyAnswer={vidcomm.applyManualAnswer}
           onResetManual={vidcomm.resetManualPairing}
           onForceReconnect={vidcomm.forceReconnect}
           onOpenQrPairing={() => setQrOpen(true)}
+          onOpenXiaomiHelp={() => setXiaomiHelpOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           showFrameToggle={canShowFrame}
           ruggedFrameEnabled={ruggedFrameActive}
@@ -179,17 +183,14 @@ export default function App() {
         mixedContentBlocked={vidcomm.mixedContentBlocked}
         linkActive={vidcomm.linkStatus === 'active'}
         localStream={vidcomm.localStream}
-        facingMode={vidcomm.facingMode}
-        isCameraSwitching={vidcomm.isCameraSwitching}
-        mediaError={vidcomm.mediaError}
         manualPairing={vidcomm.manualPairing}
         onCreateOffer={vidcomm.createManualOffer}
         onAcceptOfferCreateAnswer={vidcomm.acceptManualOfferAndCreateAnswer}
         onApplyAnswer={vidcomm.applyManualAnswer}
         onResetManual={vidcomm.resetManualPairing}
-        onSetCameraFacing={vidcomm.setCameraFacing}
-        onFlipCamera={vidcomm.flipCamera}
-        onRetryLocalMedia={vidcomm.retryLocalMedia}
+        onReleaseLocalCamera={vidcomm.releaseLocalCamera}
+        onResumeLocalCamera={vidcomm.resumeLocalCamera}
+        onOpenXiaomiHelp={() => setXiaomiHelpOpen(true)}
       />
 
       {/* Role / Host IP / Layout / WakeLock Settings Modal */}
@@ -213,6 +214,13 @@ export default function App() {
         pwaInstalled={isInstalled}
         isIOS={isIOS}
         onInstallPWA={install}
+        onOpenXiaomiHelp={() => setXiaomiHelpOpen(true)}
+      />
+
+      {/* Poco / Xiaomi MIUI & HyperOS PWA Shortcut Permission Modal */}
+      <XiaomiHelpModal
+        open={xiaomiHelpOpen}
+        onClose={() => setXiaomiHelpOpen(false)}
       />
 
       {/* iOS Safari Guided Install Sheet */}

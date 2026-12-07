@@ -6,6 +6,7 @@ import {
   PictureInPicture2,
   RefreshCw,
   SlidersHorizontal,
+  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ interface NetworkSettingsModalProps {
   pwaInstalled: boolean;
   isIOS: boolean;
   onInstallPWA: () => Promise<boolean>;
+  onOpenXiaomiHelp: () => void;
 }
 
 export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
@@ -57,6 +59,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
   pwaInstalled,
   isIOS,
   onInstallPWA,
+  onOpenXiaomiHelp,
 }) => {
   const [draftHost, setDraftHost] = useState(hostAddress);
 
@@ -243,10 +246,10 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
             )}
           </div>
 
-          {/* PWA Install Action (only shown if not already standalone) */}
-          {!pwaInstalled && (pwaInstallable || isIOS) && (
-            <div className="border-t border-slate-800 pt-4">
-              {pwaInstallable ? (
+          {/* PWA Install & Poco/Xiaomi MIUI/HyperOS Help */}
+          <div className="border-t border-slate-800 pt-4 space-y-2">
+            {!pwaInstalled && (pwaInstallable || isIOS) && (
+              pwaInstallable ? (
                 <button
                   type="button"
                   onClick={() => void onInstallPWA()}
@@ -260,9 +263,20 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
                   Untuk memasang offline di iPad/iPhone: ketuk tombol <strong>Bagikan (Share)</strong>{' '}
                   di Safari lalu pilih <strong>Tambahkan ke Layar Utama</strong>.
                 </p>
-              )}
-            </div>
-          )}
+              )
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenXiaomiHelp();
+              }}
+              className="w-full min-h-[40px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-400/60 text-slate-200 hover:text-amber-100 text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Info Perangkat Poco / Xiaomi (MIUI / HyperOS)</span>
+            </button>
+          </div>
 
           {/* Disconnect active call */}
           {linkStatus === 'active' && (

@@ -16,17 +16,14 @@ interface QrPairingModalProps {
   mixedContentBlocked: boolean;
   linkActive: boolean;
   localStream: MediaStream | null;
-  facingMode: FacingMode;
-  isCameraSwitching: boolean;
-  mediaError: string | null;
   manualPairing: ManualPairingState;
   onCreateOffer: () => Promise<string | null>;
   onAcceptOfferCreateAnswer: (offerCode: string) => Promise<string | null>;
   onApplyAnswer: (answerCode: string) => Promise<boolean>;
   onResetManual: () => void;
-  onSetCameraFacing: (target: FacingMode) => Promise<MediaStream | null>;
-  onFlipCamera: () => Promise<void>;
-  onRetryLocalMedia: () => Promise<void>;
+  onReleaseLocalCamera: () => Promise<void>;
+  onResumeLocalCamera: (target?: FacingMode) => Promise<MediaStream | null>;
+  onOpenXiaomiHelp: () => void;
 }
 
 const LAN_SIGNALING_SNIPPET = `// signaling-server.mjs — Jalankan di tablet Host / mini PC (192.168.1.10)
@@ -66,17 +63,14 @@ export const QrPairingModal: React.FC<QrPairingModalProps> = ({
   mixedContentBlocked,
   linkActive,
   localStream,
-  facingMode,
-  isCameraSwitching,
-  mediaError,
   manualPairing,
   onCreateOffer,
   onAcceptOfferCreateAnswer,
   onApplyAnswer,
   onResetManual,
-  onSetCameraFacing,
-  onFlipCamera,
-  onRetryLocalMedia,
+  onReleaseLocalCamera,
+  onResumeLocalCamera,
+  onOpenXiaomiHelp,
 }) => {
   const [tab, setTab] = useState<'qr' | 'server'>('qr');
   const [copiedServer, setCopiedServer] = useState(false);
@@ -102,17 +96,16 @@ export const QrPairingModal: React.FC<QrPairingModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl bg-[#07100b] border border-emerald-500/45 shadow-2xl overflow-hidden"
+        className="w-full max-w-3xl max-h-[94dvh] flex flex-col rounded-xl bg-[#07100b] border border-emerald-500/45 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-emerald-500/25 bg-[#0b1811]">
           <div className="flex items-center gap-2 min-w-0">
             <QrCode className="w-5 h-5 text-amber-300 shrink-0" />
@@ -134,7 +127,6 @@ export const QrPairingModal: React.FC<QrPairingModalProps> = ({
           </button>
         </div>
 
-        {/* Mode Switch Tabs */}
         <div className="px-4 pt-2.5 pb-2 border-b border-slate-800/80">
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-950 border border-slate-800">
             <button
@@ -162,8 +154,7 @@ export const QrPairingModal: React.FC<QrPairingModalProps> = ({
           </div>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto tactical-scroll p-3.5 sm:p-4">
+        <div className="flex-1 overflow-y-auto tactical-scroll p-3 sm:p-4">
           {tab === 'qr' ? (
             <DirectQrPairingPanel
               role={role}
@@ -172,26 +163,24 @@ export const QrPairingModal: React.FC<QrPairingModalProps> = ({
               mixedContentBlocked={mixedContentBlocked}
               linkActive={linkActive}
               localStream={localStream}
-              facingMode={facingMode}
-              isCameraSwitching={isCameraSwitching}
-              mediaError={mediaError}
               manualPairing={manualPairing}
               onCreateOffer={onCreateOffer}
               onAcceptOfferCreateAnswer={onAcceptOfferCreateAnswer}
               onApplyAnswer={onApplyAnswer}
               onResetManual={onResetManual}
-              onSetCameraFacing={onSetCameraFacing}
-              onFlipCamera={onFlipCamera}
-              onRetryLocalMedia={onRetryLocalMedia}
+              onReleaseLocalCamera={onReleaseLocalCamera}
+              onResumeLocalCamera={onResumeLocalCamera}
+              onOpenXiaomiHelp={onOpenXiaomiHelp}
             />
           ) : (
             <div className="space-y-3">
               <p className="text-xs text-slate-300 leading-relaxed">
-                Pemeriksaan WebSocket <span className="font-mono text-emerald-300">ws://{hostDisplay}</span>{' '}
-                berjalan <strong>senyap di latar belakang</strong> tanpa memunculkan error di PWA
-                HTTPS. Saat dibungkus menjadi <strong>APK Android Capacitor</strong> (atau dijalankan
-                di HTTP lokal dengan relay berikut), mode <em>zero-click auto-connect</em> langsung
-                mengambil alih otomatis:
+                Pemeriksaan WebSocket{' '}
+                <span className="font-mono text-emerald-300">ws://{hostDisplay}</span> berjalan{' '}
+                <strong>senyap di latar belakang</strong> tanpa error di PWA HTTPS. Saat dibungkus
+                menjadi <strong>APK Android Capacitor</strong> (atau dijalankan di HTTP lokal
+                dengan relay berikut), mode <em>zero-click auto-connect</em> langsung mengambil alih
+                otomatis:
               </p>
 
               <div className="rounded-lg border border-slate-800 bg-slate-950 overflow-hidden">
@@ -217,20 +206,10 @@ export const QrPairingModal: React.FC<QrPairingModalProps> = ({
                   {LAN_SIGNALING_SNIPPET}
                 </pre>
               </div>
-
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                Untuk native Android WebSocket server di dalam APK Capacitor, hubungkan langsung ke{' '}
-                <span className="font-mono text-amber-200">
-                  window.__CAPACITOR_VIDCOMM_BRIDGE__
-                </span>{' '}
-                (<span className="font-mono">send</span> &amp;{' '}
-                <span className="font-mono">subscribe</span>).
-              </p>
             </div>
           )}
         </div>
 
-        {/* Footer */}
         <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-t border-slate-800 bg-[#060d09]">
           <button
             type="button"

@@ -220,3 +220,18 @@
   background: rgba(74, 222, 128, 0.35);
   border-radius: 3px;
 }
+
+/* Razor-sharp QR code modules on high-DPI Android displays */
+.qr-crisp-canvas {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: pixelated;
+}
+
+/* Clean full-bleed fit for html5-qrcode camera preview */
+.vidcomm-qr-reader video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border-radius: 0.375rem;
+}
+
