@@ -3,13 +3,22 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-// Register offline-first PWA service worker when supported by browser/origin
-if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+// Register offline SW only in HTTPS browsers; skip inside Capacitor Android APK WebView
+const isCapacitorNative =
+  typeof window !== 'undefined' &&
+  'Capacitor' in window &&
+  Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
+
+if (
+  !isCapacitorNative &&
+  'serviceWorker' in navigator &&
+  window.location.protocol === 'https:'
+) {
   try {
     registerSW({
       immediate: true,
       onRegisterError: () => {
-        // Safely ignored inside Capacitor local WebViews or restricted iframes
+        // Safely ignored inside local WebViews or restricted iframes
       },
     });
   } catch {

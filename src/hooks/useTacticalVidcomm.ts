@@ -1,10 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  extractHostCandidates,
-  hasOnlyMdnsCandidates,
-  packMinimalSDP,
-  unpackMinimalSDP,
-} from '../utils/sdpCodec';
 
 export type CabinRole = 'host' | 'client';
 export type FacingMode = 'user' | 'environment';
@@ -14,8 +8,7 @@ export type LinkStatus =
   | 'scanning'
   | 'signaling-connected'
   | 'negotiating'
-  | 'active'
-  | 'manual-pairing';
+  | 'active';
 
 export interface SignalingMessage {
   type:
@@ -36,8 +29,8 @@ export interface SignalingMessage {
 
 /**
  * Optional native bridge contract for Android Capacitor APK builds.
- * Expose `window.__CAPACITOR_VIDCOMM_BRIDGE__` in Android WebView to route
- * signaling directly through an embedded Kotlin/Java WebSocket server.
+ * Expose `window.__CAPACITOR_VIDCOMM_BRIDGE__` in Android WebView if routing
+ * signaling through a native Kotlin/Java plugin instead of `ws://127.0.0.1:8080`.
  */
 export interface NativeSignalingBridge {
   send: (payload: string) => void;
@@ -51,19 +44,23 @@ declare global {
   }
 }
 
+/** Local embedded WebSocket server inside the Command Post (HOST) Android APK */
+export const HOST_LOCAL_ADDRESS = '127.0.0.1:8080';
+/** Default LAN IP of the Command Post tablet contacted by Cabin FDC (CLIENT) */
 export const DEFAULT_HOST_ADDRESS = '192.168.1.10:8080';
+
 const STORAGE_ROLE_KEY = 'vidcomm421.role';
 const STORAGE_HOST_KEY = 'vidcomm421.hostAddress';
 const STORAGE_LAYOUT_KEY = 'vidcomm421.layout';
+
 const RECONNECT_INTERVAL_MS = 2000;
-const WS_FALLBACK_DELAY_MS = 2200;
-const ICE_GATHER_TIMEOUT_MS = 5000;
+const PRESENCE_INTERVAL_MS = 4000;
 const CAMERA_RELEASE_DELAY_MS = 180;
-const CAMERA_RETRY_DELAY_MS = 380;
+const CAMERA_RETRY_DELAY_MS = 360;
 
 /**
- * Strictly offline LAN P2P RTCPeerConnection configuration:
- * zero STUN / TURN internet servers — pure local Host ICE candidates (192.168.1.x).
+ * Pure offline LAN P2P RTCPeerConnection configuration:
+ * zero STUN / TURN internet servers — strictly local Host ICE candidates (192.168.1.x).
  */
 const OFFLINE_RTC_CONFIG: RTCConfiguration = {
   iceServers: [],
@@ -105,16 +102,28 @@ function readStoredLayout(): VideoLayoutMode {
   return 'pip';
 }
 
-function buildWebSocketUrl(rawAddress: string): string {
-  const trimmed = rawAddress.trim().replace(/\/+$/, '');
-  if (!trimmed) return `ws://${DEFAULT_HOST_ADDRESS}`;
-  if (/^wss?:\/\//i.test(trimmed)) return trimmed;
-  return `ws://${trimmed}`;
+export function formatAddressDisplay(rawAddress: string): string {
+  const cleaned = rawAddress.trim().replace(/^wss?:\/\//i, '').replace(/\/+$/, '');
+  return cleaned || DEFAULT_HOST_ADDRESS;
 }
 
-export function formatHostDisplay(rawAddress: string): string {
-  const trimmed = rawAddress.trim().replace(/^wss?:\/\//i, '').replace(/\/+$/, '');
-  return trimmed || DEFAULT_HOST_ADDRESS;
+function buildWebSocketUrl(rawAddress: string): string {
+  const cleaned = rawAddress.trim().replace(/\/+$/, '');
+  if (!cleaned) return `ws://${DEFAULT_HOST_ADDRESS}`;
+  if (/^wss?:\/\//i.test(cleaned)) return cleaned;
+  return `ws://${cleaned}`;
+}
+
+/**
+ * Determines the active WebSocket endpoint based on station role:
+ * - COMMAND POST (HOST) -> `ws://127.0.0.1:8080` (embedded server inside APK)
+ * - CABIN FDC (CLIENT)  -> `ws://<hostAddress>` (default `ws://192.168.1.10:8080`)
+ */
+export function resolveActiveWsUrl(role: CabinRole, clientHostAddress: string): string {
+  if (role === 'host') {
+    return `ws://${HOST_LOCAL_ADDRESS}`;
+  }
+  return buildWebSocketUrl(clientHostAddress);
 }
 
 function isMixedContentBlockedUrl(targetUrl: string): boolean {
@@ -129,67 +138,26 @@ function createPeerId(): string {
   return `vc421-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-async function waitForIceGatheringComplete(
-  pc: RTCPeerConnection,
-  timeoutMs = ICE_GATHER_TIMEOUT_MS
-): Promise<boolean> {
-  if (pc.iceGatheringState === 'complete') return true;
-
-  return new Promise<boolean>((resolve) => {
-    let settled = false;
-    const finish = (completed: boolean) => {
-      if (settled) return;
-      settled = true;
-      pc.removeEventListener('icegatheringstatechange', handleState);
-      pc.removeEventListener('icecandidate', handleCandidate);
-      window.clearTimeout(timer);
-      resolve(completed);
-    };
-    const handleState = () => {
-      if (pc.iceGatheringState === 'complete') finish(true);
-    };
-    // Some WebViews signal end-of-candidates with event.candidate === null slightly before statechange
-    const handleCandidate = (event: RTCPeerConnectionIceEvent) => {
-      if (event.candidate === null) finish(true);
-    };
-    const timer = window.setTimeout(() => finish(pc.iceGatheringState === 'complete'), timeoutMs);
-    pc.addEventListener('icegatheringstatechange', handleState);
-    pc.addEventListener('icecandidate', handleCandidate);
-  });
-}
-
 export interface LinkStats {
   fps: number | null;
   latencyMs: number | null;
 }
 
-export interface ManualPairingState {
-  isBusy: boolean;
-  gatheringComplete: boolean;
-  localOfferCode: string;
-  localAnswerCode: string;
-  hostCandidates: string[];
-  mdnsMasked: boolean;
-  error: string | null;
-  statusNote: string | null;
-}
-
 export interface UseTacticalVidcommResult {
   role: CabinRole;
   setRole: (role: CabinRole) => void;
+  /** Editable Host LAN IP:port used when role is 'client' (default 192.168.1.10:8080) */
   hostAddress: string;
   setHostAddress: (address: string) => void;
-  wsUrl: string;
+  /** Clean host IP:port display string for client target */
   hostDisplay: string;
+  /** Active WebSocket URL (`ws://127.0.0.1:8080` for host, `ws://<hostAddress>` for client) */
+  activeWsUrl: string;
   layoutMode: VideoLayoutMode;
   setLayoutMode: (mode: VideoLayoutMode) => void;
   linkStatus: LinkStatus;
   linkStats: LinkStats;
-  signalingMode: 'ws' | 'capacitor-bridge' | 'manual-qr';
   wsConnected: boolean;
-  wsUnavailable: boolean;
-  reconnectAttempts: number;
-  mixedContentBlocked: boolean;
   connectedSince: number | null;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
@@ -199,24 +167,15 @@ export interface UseTacticalVidcommResult {
   isCamOff: boolean;
   facingMode: FacingMode;
   isSwapped: boolean;
-  setIsSwapped: React.Dispatch<React.SetStateAction<boolean>>;
   toggleSwap: () => void;
   toggleMic: () => void;
   toggleCam: () => void;
   flipCamera: () => Promise<void>;
-  setCameraFacing: (target: FacingMode) => Promise<MediaStream | null>;
-  releaseLocalCamera: () => Promise<void>;
-  resumeLocalCamera: (target?: FacingMode) => Promise<MediaStream | null>;
   retryLocalMedia: () => Promise<void>;
   forceReconnect: () => void;
   disconnectCall: () => void;
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
-  manualPairing: ManualPairingState;
-  createManualOffer: () => Promise<string | null>;
-  acceptManualOfferAndCreateAnswer: (offerCode: string) => Promise<string | null>;
-  applyManualAnswer: (answerCode: string) => Promise<boolean>;
-  resetManualPairing: () => void;
   localCandidates: string[];
   iceState: RTCIceConnectionState;
 }
@@ -226,17 +185,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const [hostAddress, setHostAddressState] = useState<string>(readStoredHostAddress);
   const [layoutMode, setLayoutModeState] = useState<VideoLayoutMode>(readStoredLayout);
 
-  const initialBlocked = isMixedContentBlockedUrl(buildWebSocketUrl(readStoredHostAddress()));
-  const [linkStatus, setLinkStatus] = useState<LinkStatus>(
-    initialBlocked ? 'manual-pairing' : 'scanning'
-  );
-  const [signalingMode, setSignalingMode] = useState<'ws' | 'capacitor-bridge' | 'manual-qr'>(
-    initialBlocked ? 'manual-qr' : 'ws'
-  );
+  const [linkStatus, setLinkStatus] = useState<LinkStatus>('scanning');
   const [wsConnected, setWsConnected] = useState(false);
-  const [wsUnavailable, setWsUnavailable] = useState(initialBlocked);
-  const [reconnectAttempts, setReconnectAttempts] = useState(0);
-  const [mixedContentBlocked, setMixedContentBlocked] = useState(initialBlocked);
   const [connectedSince, setConnectedSince] = useState<number | null>(null);
   const [iceState, setIceState] = useState<RTCIceConnectionState>('new');
   const [localCandidates, setLocalCandidates] = useState<string[]>([]);
@@ -256,17 +206,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     () => typeof navigator !== 'undefined' && 'wakeLock' in navigator
   );
 
-  const [manualPairing, setManualPairing] = useState<ManualPairingState>({
-    isBusy: false,
-    gatheringComplete: false,
-    localOfferCode: '',
-    localAnswerCode: '',
-    hostCandidates: [],
-    mdnsMasked: false,
-    error: null,
-    statusNote: null,
-  });
-
   const peerIdRef = useRef<string>(createPeerId());
   const roleRef = useRef<CabinRole>(role);
   const hostAddressRef = useRef<string>(hostAddress);
@@ -275,6 +214,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const presenceTimerRef = useRef<number | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const linkStatusRef = useRef<LinkStatus>(linkStatus);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -282,8 +222,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const isCamOffRef = useRef<boolean>(false);
   const facingModeRef = useRef<FacingMode>('user');
   const cameraLockRef = useRef<Promise<MediaStream | null>>(Promise.resolve(null));
-  const offerInFlightRef = useRef<boolean>(false);
-  const answerInFlightRef = useRef<boolean>(false);
+  const offeringRef = useRef<boolean>(false);
   const mountedRef = useRef<boolean>(true);
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
@@ -321,17 +260,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       (t) => t.sender.track?.kind === 'audio' || t.receiver.track?.kind === 'audio'
     );
 
-    if (newVideo) {
-      if (videoTransceiver) {
-        if (videoTransceiver.direction === 'recvonly') {
-          videoTransceiver.direction = 'sendrecv';
-        }
-        await videoTransceiver.sender.replaceTrack(newVideo).catch(() => {});
-      } else {
-        pc.addTrack(newVideo, stream);
-      }
-    }
-
     if (newAudio) {
       if (audioTransceiver) {
         if (audioTransceiver.direction === 'recvonly') {
@@ -342,10 +270,22 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         pc.addTrack(newAudio, stream);
       }
     }
+
+    if (newVideo) {
+      if (videoTransceiver) {
+        if (videoTransceiver.direction === 'recvonly') {
+          videoTransceiver.direction = 'sendrecv';
+        }
+        await videoTransceiver.sender.replaceTrack(newVideo).catch(() => {});
+      } else {
+        pc.addTrack(newVideo, stream);
+      }
+    }
   }, []);
 
   const closePeerConnection = useCallback((resetRemote = true) => {
     pendingIceRef.current = [];
+    offeringRef.current = false;
     const pc = pcRef.current;
     if (pc) {
       pc.onicecandidate = null;
@@ -368,32 +308,45 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     }
   }, []);
 
+  const sendSignal = useCallback((msg: SignalingMessage) => {
+    const payload = JSON.stringify({
+      ...msg,
+      role: roleRef.current,
+      peerId: peerIdRef.current,
+      ts: Date.now(),
+    });
+
+    const nativeBridge = window.__CAPACITOR_VIDCOMM_BRIDGE__;
+    if (nativeBridge) {
+      try {
+        nativeBridge.send(payload);
+      } catch {
+        // ignore native bridge error
+      }
+      return;
+    }
+
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(payload);
+    }
+  }, []);
+
   const setRole = useCallback(
     (nextRole: CabinRole) => {
       if (nextRole === roleRef.current) return;
+      sendSignal({ type: 'peer-left' });
+      closePeerConnection(true);
       setRoleState(nextRole);
       roleRef.current = nextRole;
+      setLinkStatus('scanning');
       try {
         localStorage.setItem(STORAGE_ROLE_KEY, nextRole);
       } catch {
         // ignore storage errors
       }
-      // Reset any stale manual QR offer/answer from the previous role when not in an active call
-      if (linkStatusRef.current !== 'active') {
-        closePeerConnection(true);
-        setManualPairing({
-          isBusy: false,
-          gatheringComplete: false,
-          localOfferCode: '',
-          localAnswerCode: '',
-          hostCandidates: [],
-          mdnsMasked: false,
-          error: null,
-          statusNote: null,
-        });
-      }
     },
-    [closePeerConnection]
+    [closePeerConnection, sendSignal]
   );
 
   const setHostAddress = useCallback((nextAddress: string) => {
@@ -415,39 +368,10 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     }
   }, []);
 
-  const sendSignal = useCallback((msg: SignalingMessage) => {
-    const payload = JSON.stringify({
-      ...msg,
-      role: roleRef.current,
-      peerId: peerIdRef.current,
-      ts: Date.now(),
-    });
-
-    const nativeBridge = window.__CAPACITOR_VIDCOMM_BRIDGE__;
-    if (nativeBridge) {
-      try {
-        nativeBridge.send(payload);
-      } catch {
-        // ignore native send failure
-      }
-      return;
-    }
-
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(payload);
-    }
-  }, []);
-
-  /**
-   * Always configures bidirectional `sendrecv` audio & video transceivers so even if
-   * local camera permission is granted slightly after creating a QR Offer/Answer,
-   * `sender.replaceTrack()` brings live video up immediately without re-pairing.
-   */
   const attachLocalTracksToPeer = useCallback((pc: RTCPeerConnection) => {
     const stream = localStreamRef.current;
-    const videoTrack = stream?.getVideoTracks()[0] ?? null;
     const audioTrack = stream?.getAudioTracks()[0] ?? null;
+    const videoTrack = stream?.getVideoTracks()[0] ?? null;
 
     if (audioTrack && stream) {
       pc.addTrack(audioTrack, stream);
@@ -463,7 +387,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   const createPeerConnection = useCallback(
-    (trickleIce: boolean, attachInitialTransceivers = true): RTCPeerConnection => {
+    (attachInitialTransceivers: boolean): RTCPeerConnection => {
       closePeerConnection(true);
 
       const pc = new RTCPeerConnection(OFFLINE_RTC_CONFIG);
@@ -497,18 +421,21 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       pc.onicecandidate = (event) => {
         if (!event.candidate) return;
         const cand = event.candidate.candidate || '';
+        // Only transmit local LAN host candidates (zero STUN/TURN)
         if (cand.includes(' typ host')) {
           const parts = cand.split(' ');
           if (parts.length >= 6) {
-            const entry = `${parts[4]}:${parts[5]}`;
-            setLocalCandidates((prev) => (prev.includes(entry) ? prev : [...prev, entry]));
+            const addr = parts[4];
+            const port = parts[5];
+            if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr) && addr !== '127.0.0.1') {
+              const entry = `${addr}:${port}`;
+              setLocalCandidates((prev) => (prev.includes(entry) ? prev : [...prev, entry]));
+            }
           }
-          if (trickleIce) {
-            sendSignal({
-              type: 'ice-candidate',
-              candidate: event.candidate.toJSON(),
-            });
-          }
+          sendSignal({
+            type: 'ice-candidate',
+            candidate: event.candidate.toJSON(),
+          });
         }
       };
 
@@ -518,18 +445,9 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         setIceState(iState);
 
         if (iState === 'connected' || iState === 'completed' || cState === 'connected') {
+          offeringRef.current = false;
           setLinkStatus('active');
           setConnectedSince((prev) => prev ?? Date.now());
-          setManualPairing((prev) =>
-            prev.localOfferCode || prev.localAnswerCode
-              ? {
-                  ...prev,
-                  isBusy: false,
-                  error: null,
-                  statusNote: 'LINK ACTIVE • Video 2 arah LAN P2P terhubung.',
-                }
-              : prev
-          );
         } else if (iState === 'checking' || cState === 'connecting') {
           setLinkStatus('negotiating');
         } else if (
@@ -540,20 +458,15 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           cState === 'disconnected'
         ) {
           if (pcRef.current === pc) {
+            offeringRef.current = false;
             remoteStreamRef.current = null;
             setRemoteStream(null);
             setConnectedSince(null);
             setIsSwapped(false);
-            const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
-            if (wsOpen || window.__CAPACITOR_VIDCOMM_BRIDGE__) {
-              setLinkStatus('signaling-connected');
-            } else {
-              setLinkStatus(
-                isMixedContentBlockedUrl(buildWebSocketUrl(hostAddressRef.current))
-                  ? 'manual-pairing'
-                  : 'scanning'
-              );
-            }
+            const wsOpen =
+              wsRef.current?.readyState === WebSocket.OPEN ||
+              Boolean(window.__CAPACITOR_VIDCOMM_BRIDGE__);
+            setLinkStatus(wsOpen ? 'signaling-connected' : 'scanning');
           }
         }
       };
@@ -579,20 +492,19 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   const initiateAutoOffer = useCallback(async () => {
+    if (offeringRef.current) return;
+    if (
+      pcRef.current &&
+      (pcRef.current.connectionState === 'connected' ||
+        pcRef.current.iceConnectionState === 'connected')
+    ) {
+      return;
+    }
+
+    offeringRef.current = true;
     try {
-      setSignalingMode(window.__CAPACITOR_VIDCOMM_BRIDGE__ ? 'capacitor-bridge' : 'ws');
       setLinkStatus('negotiating');
       setLocalCandidates([]);
-      setManualPairing({
-        isBusy: false,
-        gatheringComplete: false,
-        localOfferCode: '',
-        localAnswerCode: '',
-        hostCandidates: [],
-        mdnsMasked: false,
-        error: null,
-        statusNote: null,
-      });
       const pc = createPeerConnection(true);
       const offer = await pc.createOffer({
         offerToReceiveAudio: true,
@@ -601,6 +513,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       await pc.setLocalDescription(offer);
       sendSignal({ type: 'offer', sdp: pc.localDescription ?? offer });
     } catch {
+      offeringRef.current = false;
       setLinkStatus(
         wsRef.current?.readyState === WebSocket.OPEN ? 'signaling-connected' : 'scanning'
       );
@@ -609,17 +522,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
   const handleIncomingSignal = useCallback(
     async (raw: string) => {
-      // If a manual QR P2P call is already live, don't interrupt it
-      if (linkStatusRef.current === 'active' && pcRef.current?.connectionState === 'connected') {
-        let maybeBye: SignalingMessage | null = null;
-        try {
-          maybeBye = JSON.parse(raw) as SignalingMessage;
-        } catch {
-          return;
-        }
-        if (maybeBye?.type !== 'peer-left') return;
-      }
-
       let msg: SignalingMessage;
       try {
         msg = JSON.parse(raw) as SignalingMessage;
@@ -642,10 +544,20 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         return;
       }
 
-      // Deterministic zero-click WebSocket auto-connect takes over automatically (for Capacitor APK / LAN server)
+      // If already actively connected, ignore duplicate presence beacons
+      const alreadyLive =
+        linkStatusRef.current === 'active' &&
+        (pcRef.current?.connectionState === 'connected' ||
+          pcRef.current?.iceConnectionState === 'connected');
+
       if (msg.type === 'register' || msg.type === 'peer-ready') {
+        if (alreadyLive) return;
         if (roleRef.current === 'host' && msg.role !== 'host') {
-          await initiateAutoOffer();
+          // Host initiates SDP offer automatically as soon as Client joins Wi-Fi LAN
+          const state = pcRef.current?.signalingState;
+          if (!state || state === 'closed' || state === 'stable') {
+            await initiateAutoOffer();
+          }
         } else if (roleRef.current === 'client' && msg.role === 'host') {
           sendSignal({ type: 'peer-ready' });
         }
@@ -654,10 +566,10 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
       if (msg.type === 'offer' && msg.sdp) {
         try {
-          setSignalingMode(window.__CAPACITOR_VIDCOMM_BRIDGE__ ? 'capacitor-bridge' : 'ws');
           setLinkStatus('negotiating');
           setLocalCandidates([]);
-          const pc = createPeerConnection(true, false);
+          // Bind exact audio (0) & video (1) transceivers from remote offer first
+          const pc = createPeerConnection(false);
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           for (const tr of pc.getTransceivers()) {
             if (tr.direction === 'recvonly') tr.direction = 'sendrecv';
@@ -680,7 +592,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           await flushPendingIce(pc);
         } catch {
-          // ignore duplicate answer
+          // ignore stale/duplicate answer
         }
         return;
       }
@@ -692,7 +604,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           try {
             await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
           } catch {
-            // ignore candidate error
+            // ignore transient candidate error
           }
         } else {
           pendingIceRef.current.push(msg.candidate);
@@ -711,9 +623,8 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
   /**
    * Serialized Single-Owner Camera Acquisition.
-   * Properly releases any existing video track and waits for Android Camera2 HAL release
-   * before opening a new lens so switching between QR scanning and video calling NEVER
-   * causes `NotReadableError`. Reuses existing microphone audio track when available.
+   * Stops the active video track & waits for Android Camera2 HAL unlock before
+   * flipping lenses to avoid `NotReadableError` on Android tablets.
    */
   const acquireLocalMedia = useCallback(
     async (
@@ -723,18 +634,17 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       const task = async (): Promise<MediaStream | null> => {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           if (mountedRef.current) {
-            setMediaError(
-              'Browser membutuhkan HTTPS atau APK/localhost untuk mengakses kamera & mikrofon.'
-            );
+            setMediaError('Akses kamera & mikrofon belum tersedia pada WebView ini.');
           }
           return null;
         }
 
         const existing = localStreamRef.current;
-        const existingVideo = existing?.getVideoTracks().find((t) => t.readyState === 'live') ?? null;
-        const existingAudio = existing?.getAudioTracks().find((t) => t.readyState === 'live') ?? null;
+        const existingVideo =
+          existing?.getVideoTracks().find((t) => t.readyState === 'live') ?? null;
+        const existingAudio =
+          existing?.getAudioTracks().find((t) => t.readyState === 'live') ?? null;
 
-        // If the requested lens is already live and healthy, reuse it immediately (0ms, zero lock)
         if (
           !options?.forceReopen &&
           existing &&
@@ -750,7 +660,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           setMediaError(null);
         }
 
-        // Release ONLY the old video track BEFORE requesting the new lens to prevent NotReadableError on Android
         if (existingVideo) {
           try {
             existingVideo.stop();
@@ -789,7 +698,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
                   audio: needAudio,
                 });
               } catch {
-                // Fallback to video-only if tablet has no mic permission/hardware
                 return await navigator.mediaDevices.getUserMedia({
                   video: true,
                   audio: false,
@@ -810,7 +718,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           } catch (firstErr) {
             const firstDom = firstErr as DOMException | undefined;
             if (firstDom?.name === 'NotReadableError' || firstDom?.name === 'AbortError') {
-              // Give slower Android Camera2 hardware an extra release window before retry
               await sleep(CAMERA_RETRY_DELAY_MS);
             }
             fresh = await openOnce(true);
@@ -821,7 +728,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
             return null;
           }
 
-          // Combine newly acquired video track with kept live audio track (if any)
           const combinedTracks: MediaStreamTrack[] = [];
           const newVideo = fresh.getVideoTracks()[0];
           const newAudio = fresh.getAudioTracks()[0] ?? existingAudio;
@@ -847,15 +753,11 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           if (!mountedRef.current) return null;
           const domErr = err as DOMException | undefined;
           if (domErr?.name === 'NotAllowedError') {
-            setMediaError('Izin kamera/mikrofon ditolak. Ketuk Aktifkan untuk video 2 arah.');
+            setMediaError('Izin kamera/mikrofon ditolak. Ketuk Aktifkan.');
           } else if (domErr?.name === 'NotFoundError') {
-            setMediaError('Kamera tidak terdeteksi di perangkat ini.');
-          } else if (domErr?.name === 'NotReadableError') {
-            setMediaError(
-              'Kamera sedang digunakan aplikasi lain. Tutup aplikasi kamera lain lalu ketuk Aktifkan.'
-            );
+            setMediaError('Kamera tidak terdeteksi.');
           } else {
-            setMediaError('Kamera belum aktif. Ketuk Aktifkan untuk mencoba lagi.');
+            setMediaError('Kamera belum aktif. Ketuk Aktifkan.');
           }
           return localStreamRef.current;
         } finally {
@@ -935,67 +837,69 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   /**
-   * Silent background WebSocket auto-connect loop (for Capacitor APK / local LAN server).
-   * - If opened via HTTPS PWA with `ws://` LAN address, immediately activates offline QR mode
-   *   with ZERO red errors and ZERO browser console SecurityError spam.
-   * - If opened via HTTP / Capacitor / `wss://`, quietly probes every 2000ms. If no server responds
-   *   within 2.2s, flips `wsUnavailable = true` so the Direct QR Offline Pairing panel auto-opens,
-   *   while continuing to listen silently so WebSocket auto-connect takes over the instant a server appears!
+   * Silent Zero-Touch WebSocket Auto-Reconnect Loop (every 2000ms):
+   * - HOST (`COMMAND POST`) connects to `ws://127.0.0.1:8080` (embedded APK server)
+   * - CLIENT (`CABIN FDC`)  connects to `ws://<hostAddress>` (default `ws://192.168.1.10:8080`)
+   * Also broadcasts periodic quiet presence beacons while waiting so peer joins
+   * trigger automatic SDP Offer/Answer handshake with zero taps.
    */
   useEffect(() => {
     let disposed = false;
-    let fallbackTimer: number | null = null;
 
     const clearTimers = () => {
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
-      if (fallbackTimer !== null) {
-        window.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
+      if (presenceTimerRef.current !== null) {
+        window.clearInterval(presenceTimerRef.current);
+        presenceTimerRef.current = null;
       }
+    };
+
+    const startPresenceHeartbeat = () => {
+      if (presenceTimerRef.current !== null) {
+        window.clearInterval(presenceTimerRef.current);
+      }
+      presenceTimerRef.current = window.setInterval(() => {
+        if (disposed) return;
+        if (linkStatusRef.current === 'signaling-connected') {
+          sendSignal({ type: roleRef.current === 'client' ? 'peer-ready' : 'register' });
+        }
+      }, PRESENCE_INTERVAL_MS);
     };
 
     const nativeBridge = window.__CAPACITOR_VIDCOMM_BRIDGE__;
     if (nativeBridge) {
-      setSignalingMode('capacitor-bridge');
       setWsConnected(true);
-      setWsUnavailable(false);
-      setMixedContentBlocked(false);
       setLinkStatus((prev) => (prev === 'active' ? 'active' : 'signaling-connected'));
       const unsubscribe = nativeBridge.subscribe((payload) => {
         void handleIncomingSignal(payload);
       });
       sendSignal({ type: 'register' });
+      if (roleRef.current === 'client') {
+        sendSignal({ type: 'peer-ready' });
+      }
+      startPresenceHeartbeat();
       return () => {
         disposed = true;
+        clearTimers();
         unsubscribe();
       };
     }
 
-    const targetUrl = buildWebSocketUrl(hostAddressRef.current);
+    const targetUrl = resolveActiveWsUrl(role, hostAddress);
 
-    // Silent mixed-content check for HTTPS Vercel PWA targeting ws://192.168.1.x
+    // Avoid throwing SecurityError inside HTTPS web previews targeting ws://192.168.x.x
+    // (Inside Capacitor Android APK with `androidScheme: 'http'`, cleartext ws:// runs directly.)
     if (isMixedContentBlockedUrl(targetUrl)) {
-      setMixedContentBlocked(true);
       setWsConnected(false);
-      setWsUnavailable(true);
-      setSignalingMode('manual-qr');
-      setLinkStatus((prev) => (prev === 'active' ? 'active' : 'manual-pairing'));
+      setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
       return () => {
         disposed = true;
+        clearTimers();
       };
     }
-
-    setMixedContentBlocked(false);
-
-    // Reveal Direct QR Offline Pairing panel automatically if no WS server responds quickly
-    fallbackTimer = window.setTimeout(() => {
-      if (!disposed && wsRef.current?.readyState !== WebSocket.OPEN) {
-        setWsUnavailable(true);
-      }
-    }, WS_FALLBACK_DELAY_MS);
 
     const scheduleReconnect = () => {
       if (disposed) return;
@@ -1009,13 +913,6 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
     const connectSocket = () => {
       if (disposed) return;
-      // Pause silent probing while a direct P2P call is already active
-      if (linkStatusRef.current === 'active') {
-        scheduleReconnect();
-        return;
-      }
-
-      setReconnectAttempts((prev) => prev + 1);
 
       if (wsRef.current) {
         try {
@@ -1031,7 +928,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       }
 
       try {
-        const ws = new WebSocket(buildWebSocketUrl(hostAddressRef.current));
+        const ws = new WebSocket(targetUrl);
         wsRef.current = ws;
 
         ws.onopen = () => {
@@ -1039,19 +936,13 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
             ws.close();
             return;
           }
-          if (fallbackTimer !== null) {
-            window.clearTimeout(fallbackTimer);
-            fallbackTimer = null;
-          }
-          setSignalingMode('ws');
           setWsConnected(true);
-          setWsUnavailable(false);
-          setReconnectAttempts(0);
           setLinkStatus((prev) => (prev === 'active' ? 'active' : 'signaling-connected'));
           sendSignal({ type: 'register' });
           if (roleRef.current === 'client') {
             sendSignal({ type: 'peer-ready' });
           }
+          startPresenceHeartbeat();
         };
 
         ws.onmessage = (event) => {
@@ -1061,7 +952,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         };
 
         ws.onerror = () => {
-          // Intentionally silent: onclose triggers 2s background retry without UI errors
+          // Intentionally silent: onclose triggers 2s background retry
         };
 
         ws.onclose = () => {
@@ -1069,17 +960,18 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
             wsRef.current = null;
           }
           setWsConnected(false);
+          if (presenceTimerRef.current !== null) {
+            window.clearInterval(presenceTimerRef.current);
+            presenceTimerRef.current = null;
+          }
           if (!disposed) {
-            setWsUnavailable(true);
-            setLinkStatus((prev) =>
-              prev === 'active' || prev === 'manual-pairing' ? prev : 'scanning'
-            );
+            setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
             scheduleReconnect();
           }
         };
       } catch {
         setWsConnected(false);
-        setWsUnavailable(true);
+        setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
         scheduleReconnect();
       }
     };
@@ -1102,16 +994,15 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         wsRef.current = null;
       }
     };
-  }, [hostAddress, role, reconnectNonce, handleIncomingSignal, sendSignal]);
+  }, [role, hostAddress, reconnectNonce, handleIncomingSignal, sendSignal]);
 
-  // Cleanup peer connection on unmount
   useEffect(() => {
     return () => {
       closePeerConnection(true);
     };
   }, [closePeerConnection]);
 
-  // Read real WebRTC inbound FPS and candidate-pair RTT latency while link is active
+  // Sample real WebRTC inbound FPS and candidate-pair RTT latency while linked
   useEffect(() => {
     if (linkStatus !== 'active') {
       const localTrackFps = localStreamRef.current
@@ -1183,77 +1074,10 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     });
   }, []);
 
-  const setCameraFacing = useCallback(
-    async (target: FacingMode): Promise<MediaStream | null> => {
-      // Ensure video track is un-paused when switching lens for scanning or calling
-      if (isCamOffRef.current) {
-        isCamOffRef.current = false;
-        setIsCamOff(false);
-      }
-      return acquireLocalMedia(target, { videoOnlySwap: true });
-    },
-    [acquireLocalMedia]
-  );
-
   const flipCamera = useCallback(async () => {
     const nextFacing: FacingMode = facingModeRef.current === 'user' ? 'environment' : 'user';
     await acquireLocalMedia(nextFacing, { videoOnlySwap: true, forceReopen: true });
   }, [acquireLocalMedia]);
-
-  const releaseLocalCamera = useCallback(async (): Promise<void> => {
-    const task = async (): Promise<MediaStream | null> => {
-      const existing = localStreamRef.current;
-      if (existing) {
-        const videoTracks = existing.getVideoTracks();
-        videoTracks.forEach((track) => {
-          try {
-            track.stop();
-          } catch {
-            // ignore
-          }
-        });
-
-        const pc = pcRef.current;
-        if (pc && pc.signalingState !== 'closed') {
-          const videoSender = pc
-            .getSenders()
-            .find((s) => s.track?.kind === 'video');
-          if (videoSender) {
-            await videoSender.replaceTrack(null).catch(() => {});
-          }
-        }
-
-        const keptAudio = existing
-          .getAudioTracks()
-          .filter((t) => t.readyState === 'live');
-        const nextStream = keptAudio.length > 0 ? new MediaStream(keptAudio) : null;
-        localStreamRef.current = nextStream;
-        if (mountedRef.current) {
-          setLocalStream(nextStream);
-        }
-      }
-      if (mountedRef.current) {
-        setIsCameraSwitching(true);
-      }
-      // Allow strict Android Camera2 / MIUI / HyperOS HAL to fully unlock the lens
-      await sleep(240);
-      return localStreamRef.current;
-    };
-
-    const chained = cameraLockRef.current.then(task, task);
-    cameraLockRef.current = chained;
-    await chained;
-  }, []);
-
-  const resumeLocalCamera = useCallback(
-    async (target?: FacingMode): Promise<MediaStream | null> => {
-      // Wait briefly after html5-qrcode scanner.stop() finishes before opening call stream
-      await sleep(260);
-      const lens = target ?? facingModeRef.current;
-      return acquireLocalMedia(lens, { videoOnlySwap: true, forceReopen: true });
-    },
-    [acquireLocalMedia]
-  );
 
   const retryLocalMedia = useCallback(async () => {
     await acquireLocalMedia(facingModeRef.current, { forceReopen: true });
@@ -1264,277 +1088,32 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   const forceReconnect = useCallback(() => {
-    setManualPairing({
-      isBusy: false,
-      gatheringComplete: false,
-      localOfferCode: '',
-      localAnswerCode: '',
-      hostCandidates: [],
-      mdnsMasked: false,
-      error: null,
-      statusNote: null,
-    });
     closePeerConnection(true);
-    const blocked = isMixedContentBlockedUrl(buildWebSocketUrl(hostAddressRef.current));
-    setLinkStatus(blocked ? 'manual-pairing' : 'scanning');
+    setLinkStatus('scanning');
     setReconnectNonce((n) => n + 1);
   }, [closePeerConnection]);
 
   const disconnectCall = useCallback(() => {
     sendSignal({ type: 'peer-left' });
     closePeerConnection(true);
-    setManualPairing({
-      isBusy: false,
-      gatheringComplete: false,
-      localOfferCode: '',
-      localAnswerCode: '',
-      hostCandidates: [],
-      mdnsMasked: false,
-      error: null,
-      statusNote: null,
-    });
-    const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
-    const blocked = isMixedContentBlockedUrl(buildWebSocketUrl(hostAddressRef.current));
-    setLinkStatus(wsOpen ? 'signaling-connected' : blocked ? 'manual-pairing' : 'scanning');
-    if (!blocked) {
-      setReconnectNonce((n) => n + 1);
-    }
+    setLinkStatus(wsRef.current?.readyState === WebSocket.OPEN ? 'signaling-connected' : 'scanning');
+    setReconnectNonce((n) => n + 1);
   }, [closePeerConnection, sendSignal]);
 
-  // --- DIRECT QR / KODE OFFLINE PAIRING (Zero WebSocket Server, Pure LAN Host ICE) ---
-
-  const createManualOffer = useCallback(async (): Promise<string | null> => {
-    if (offerInFlightRef.current) return null;
-    offerInFlightRef.current = true;
-
-    setSignalingMode('manual-qr');
-    setLinkStatus('manual-pairing');
-    setLocalCandidates([]);
-    setManualPairing({
-      isBusy: true,
-      gatheringComplete: false,
-      localOfferCode: '',
-      localAnswerCode: '',
-      hostCandidates: [],
-      mdnsMasked: false,
-      error: null,
-      statusNote: 'Mengumpulkan IP LAN lokal...',
-    });
-
-    try {
-      const pc = createPeerConnection(false, true);
-      const offer = await pc.createOffer({
-        offerToReceiveAudio: true,
-        offerToReceiveVideo: true,
-      });
-      await pc.setLocalDescription(offer);
-      const completed = await waitForIceGatheringComplete(pc, ICE_GATHER_TIMEOUT_MS);
-
-      if (pcRef.current !== pc) {
-        return null;
-      }
-
-      const finalDesc = pc.localDescription;
-      if (!finalDesc?.sdp) {
-        throw new Error('Gagal menghasilkan SDP Offer lokal.');
-      }
-      const code = packMinimalSDP(finalDesc);
-      const candidates = extractHostCandidates(finalDesc.sdp);
-      const mdnsMasked = hasOnlyMdnsCandidates(finalDesc.sdp);
-      setLocalCandidates(candidates);
-      setManualPairing({
-        isBusy: false,
-        gatheringComplete: completed,
-        localOfferCode: code,
-        localAnswerCode: '',
-        hostCandidates: candidates,
-        mdnsMasked,
-        error: null,
-        statusNote:
-          candidates.length > 0
-            ? `QR OFFER siap • ${candidates[0]}`
-            : mdnsMasked
-              ? 'Izinkan kamera/mikrofon agar IP LAN (192.168.x.x) terbaca.'
-              : 'Pastikan terhubung ke Wi-Fi AP lokal.',
-      });
-      return code;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal membuat kode Offer.';
-      setManualPairing((prev) => ({
-        ...prev,
-        isBusy: false,
-        gatheringComplete: false,
-        error: msg,
-        statusNote: null,
-      }));
-      return null;
-    } finally {
-      offerInFlightRef.current = false;
-    }
-  }, [createPeerConnection]);
-
-  const acceptManualOfferAndCreateAnswer = useCallback(
-    async (offerCode: string): Promise<string | null> => {
-      if (answerInFlightRef.current) return null;
-      answerInFlightRef.current = true;
-
-      setSignalingMode('manual-qr');
-      setLinkStatus('manual-pairing');
-      setLocalCandidates([]);
-      setManualPairing({
-        isBusy: true,
-        gatheringComplete: false,
-        localOfferCode: '',
-        localAnswerCode: '',
-        hostCandidates: [],
-        mdnsMasked: false,
-        error: null,
-        statusNote: 'Offer terbaca • Membuat QR ANSWER...',
-      });
-
-      try {
-        const packet = unpackMinimalSDP(offerCode);
-        if (packet.type !== 'offer') {
-          throw new Error(
-            'Kode yang dipindai bukan OFFER (o|...). Arahkan ke layar COMMAND POST.'
-          );
-        }
-
-        // Apply remote offer FIRST so Unified Plan binds strictly 2 transceivers (audio 0, video 1)
-        const pc = createPeerConnection(false, false);
-        await pc.setRemoteDescription(new RTCSessionDescription(packet));
-        for (const tr of pc.getTransceivers()) {
-          if (tr.direction === 'recvonly') {
-            tr.direction = 'sendrecv';
-          }
-        }
-        await syncTracksToPeerConnection(localStreamRef.current);
-
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        const completed = await waitForIceGatheringComplete(pc, ICE_GATHER_TIMEOUT_MS);
-
-        if (pcRef.current !== pc) {
-          return null;
-        }
-
-        const finalDesc = pc.localDescription;
-        if (!finalDesc?.sdp) {
-          throw new Error('Gagal menghasilkan SDP Answer lokal.');
-        }
-
-        const code = packMinimalSDP(finalDesc);
-        const candidates = extractHostCandidates(finalDesc.sdp);
-        const mdnsMasked = hasOnlyMdnsCandidates(finalDesc.sdp);
-        setLocalCandidates(candidates);
-        setManualPairing({
-          isBusy: false,
-          gatheringComplete: completed,
-          localOfferCode: '',
-          localAnswerCode: code,
-          hostCandidates: candidates,
-          mdnsMasked,
-          error: null,
-          statusNote: 'QR ANSWER siap • Pindai balik dari COMMAND POST.',
-        });
-        return code;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal memproses kode Offer.';
-        setManualPairing((prev) => ({
-          ...prev,
-          isBusy: false,
-          gatheringComplete: false,
-          error: msg,
-          statusNote: null,
-        }));
-        return null;
-      } finally {
-        answerInFlightRef.current = false;
-      }
-    },
-    [createPeerConnection, syncTracksToPeerConnection]
-  );
-
-  const applyManualAnswer = useCallback(async (answerCode: string): Promise<boolean> => {
-    const pc = pcRef.current;
-    if (!pc || pc.signalingState !== 'have-local-offer') {
-      setManualPairing((prev) => ({
-        ...prev,
-        error: 'Belum ada QR OFFER aktif. Ketuk muat ulang QR Offer.',
-      }));
-      return false;
-    }
-
-    try {
-      setManualPairing((prev) => ({
-        ...prev,
-        isBusy: true,
-        error: null,
-        statusNote: 'QR ANSWER terbaca • Menghubungkan LAN P2P...',
-      }));
-      const packet = unpackMinimalSDP(answerCode, pc.localDescription?.sdp);
-      if (packet.type !== 'answer') {
-        throw new Error(
-          'Kode ini bukan ANSWER (a|...). Pindai QR dari layar CABIN FDC.'
-        );
-      }
-      await pc.setRemoteDescription(new RTCSessionDescription(packet));
-      setLinkStatus('negotiating');
-      setManualPairing((prev) => ({
-        ...prev,
-        isBusy: false,
-        error: null,
-        statusNote: 'Menghubungkan video 2 arah LAN P2P...',
-      }));
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menerapkan kode Answer.';
-      setManualPairing((prev) => ({
-        ...prev,
-        isBusy: false,
-        error: msg,
-      }));
-      return false;
-    }
-  }, []);
-
-  const resetManualPairing = useCallback(() => {
-    setManualPairing({
-      isBusy: false,
-      gatheringComplete: false,
-      localOfferCode: '',
-      localAnswerCode: '',
-      hostCandidates: [],
-      mdnsMasked: false,
-      error: null,
-      statusNote: null,
-    });
-    if (linkStatusRef.current !== 'active') {
-      closePeerConnection(true);
-      const blocked = isMixedContentBlockedUrl(buildWebSocketUrl(hostAddressRef.current));
-      setLinkStatus(blocked ? 'manual-pairing' : 'scanning');
-      if (!blocked) {
-        setReconnectNonce((n) => n + 1);
-      }
-    }
-  }, [closePeerConnection]);
+  const activeWsUrl = resolveActiveWsUrl(role, hostAddress);
 
   return {
     role,
     setRole,
     hostAddress,
     setHostAddress,
-    wsUrl: buildWebSocketUrl(hostAddress),
-    hostDisplay: formatHostDisplay(hostAddress),
+    hostDisplay: formatAddressDisplay(hostAddress),
+    activeWsUrl,
     layoutMode,
     setLayoutMode,
     linkStatus,
     linkStats,
-    signalingMode,
     wsConnected,
-    wsUnavailable,
-    reconnectAttempts,
-    mixedContentBlocked,
     connectedSince,
     localStream,
     remoteStream,
@@ -1544,24 +1123,15 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     isCamOff,
     facingMode,
     isSwapped,
-    setIsSwapped,
     toggleSwap,
     toggleMic,
     toggleCam,
     flipCamera,
-    setCameraFacing,
-    releaseLocalCamera,
-    resumeLocalCamera,
     retryLocalMedia,
     forceReconnect,
     disconnectCall,
     wakeLockActive,
     wakeLockSupported,
-    manualPairing,
-    createManualOffer,
-    acceptManualOfferAndCreateAnswer,
-    applyManualAnswer,
-    resetManualPairing,
     localCandidates,
     iceState,
   };
