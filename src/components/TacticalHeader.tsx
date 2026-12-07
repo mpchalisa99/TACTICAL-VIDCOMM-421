@@ -23,11 +23,11 @@ const EmblemImage: React.FC<EmblemImageProps> = ({ sources, alt, fallbackLabel }
   if (srcIndex >= sources.length) {
     return (
       <div
-        className="w-[44px] h-[44px] shrink-0 rounded-full border border-amber-400/60 bg-slate-900/90 flex flex-col items-center justify-center text-amber-300"
+        className="w-[clamp(28px,6vw,44px)] h-[clamp(28px,6vw,44px)] [@media(max-height:480px)]:w-7 [@media(max-height:480px)]:h-7 shrink-0 rounded-full border border-amber-400/60 bg-slate-900/90 flex flex-col items-center justify-center text-amber-300"
         aria-label={alt}
       >
-        <Shield className="w-5 h-5" />
-        <span className="text-[8px] font-mono font-semibold leading-none mt-0.5">
+        <Shield className="w-4 h-4 sm:w-5 sm:h-5" />
+        <span className="text-[7px] sm:text-[8px] font-mono font-semibold leading-none mt-0.5">
           {fallbackLabel}
         </span>
       </div>
@@ -44,7 +44,7 @@ const EmblemImage: React.FC<EmblemImageProps> = ({ sources, alt, fallbackLabel }
       decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setSrcIndex((prev) => prev + 1)}
-      className="w-[44px] h-[44px] object-contain shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)] select-none"
+      className="w-[clamp(28px,6vw,44px)] h-[clamp(28px,6vw,44px)] [@media(max-height:480px)]:w-7 [@media(max-height:480px)]:h-7 object-contain shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)] select-none"
     />
   );
 };
@@ -126,10 +126,10 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
   const statusTextClass = isActive ? 'text-emerald-400' : 'text-amber-300';
 
   return (
-    <header className="shrink-0 z-30 pt-safe w-full bg-slate-950/90 backdrop-blur border-b border-emerald-500/40 select-none overflow-hidden">
+    <header className="shrink-0 z-30 pt-safe px-safe w-full bg-slate-950/90 backdrop-blur border-b border-emerald-500/40 select-none overflow-hidden">
       {/* Main Tactical Title Row */}
-      <div className="tactical-camo-header px-3 sm:px-5 py-1.5 flex items-center justify-between gap-2.5 sm:gap-4 border-b border-emerald-500/25">
-        {/* KIRI ATAS: Logo Swa Bhuwana Paksa (44x44px) */}
+      <div className="tactical-camo-header px-2 sm:px-5 py-1 sm:py-1.5 [@media(max-height:480px)]:py-0.5 flex items-center justify-between gap-2 sm:gap-4 border-b border-emerald-500/25">
+        {/* KIRI ATAS: Logo Swa Bhuwana Paksa */}
         <EmblemImage
           sources={[
             './logo-tniau.png',
@@ -142,15 +142,15 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
 
         {/* TENGAH ATAS: Judul Utama, Subjudul */}
         <div className="flex flex-col items-center justify-center text-center min-w-0 flex-1">
-          <h1 className="font-display font-bold uppercase tracking-[0.045em] text-[20px] sm:text-[28px] lg:text-[32px] leading-[1.02] tactical-title-gold whitespace-nowrap truncate max-w-full">
+          <h1 className="font-display font-bold uppercase tracking-[0.04em] text-[clamp(14px,4.2vw,32px)] [@media(max-height:480px)]:text-[clamp(14px,3.2dvh,22px)] leading-[1.02] tactical-title-gold whitespace-nowrap truncate max-w-full">
             TACTICAL-VIDCOMM 421
           </h1>
-          <p className="mt-0.5 font-display font-medium uppercase tracking-[0.11em] text-[9.5px] sm:text-[12px] lg:text-[13px] text-white/95 leading-none whitespace-nowrap truncate max-w-full drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+          <p className="mt-0.5 font-display font-medium uppercase tracking-[0.09em] text-[clamp(7.5px,2vw,13px)] [@media(max-height:480px)]:text-[8.5px] text-white/95 leading-none whitespace-nowrap truncate max-w-full drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
             COMMAND POST ↔ FDC • OFFLINE LAN VIDEO INTERCOM
           </p>
         </div>
 
-        {/* KANAN ATAS: Logo Satuan 421 Labda Anawaratha Wimardhana (44x44px) */}
+        {/* KANAN ATAS: Logo Satuan 421 Labda Anawaratha Wimardhana */}
         <EmblemImage
           sources={[
             './logo-421.png',
@@ -163,34 +163,34 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
       </div>
 
       {/* Compact Status Sub-Strip (Battery + Wi-Fi | Single LED Dot Status | WIB Clock) */}
-      <div className="bg-slate-950/90 px-3 sm:px-5 py-1 flex items-center justify-between gap-2 min-h-[25px]">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="bg-slate-950/90 px-2 sm:px-5 py-0.5 sm:py-1 [@media(max-height:480px)]:py-0.5 flex items-center justify-between gap-1.5 sm:gap-2 min-h-[20px] sm:min-h-[25px]">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <MiniBatteryIcon level={batteryLevel} charging={batteryCharging} />
           {isBrowserOnline ? (
-            <Wifi className="w-3.5 h-3.5 text-emerald-400" aria-label="Wi-Fi LAN aktif" />
+            <Wifi className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400" aria-label="Wi-Fi LAN aktif" />
           ) : (
-            <WifiOff className="w-3.5 h-3.5 text-amber-300" aria-label="Mode offline LAN" />
+            <WifiOff className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300" aria-label="Mode offline LAN" />
           )}
         </div>
 
         <div
-          className="flex items-center justify-center gap-2 min-w-0 flex-1"
+          className="flex items-center justify-center gap-1.5 sm:gap-2 min-w-0 flex-1"
           role="status"
           aria-live="polite"
         >
           <span
-            className={`h-2.5 w-2.5 rounded-full shrink-0 ${dotClass}`}
+            className={`h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full shrink-0 ${dotClass}`}
             aria-hidden="true"
           />
           <span
-            className={`font-display tabular-nums font-semibold uppercase tracking-[0.07em] text-[10.5px] sm:text-[12.5px] lg:text-[13px] leading-none whitespace-nowrap truncate ${statusTextClass}`}
+            className={`font-display tabular-nums font-semibold uppercase tracking-[0.06em] text-[clamp(9px,2.3vw,13px)] [@media(max-height:480px)]:text-[10px] leading-none whitespace-nowrap truncate ${statusTextClass}`}
           >
             {statusText}
           </span>
         </div>
 
         <div className="flex items-center shrink-0">
-          <time className="font-display tabular-nums font-semibold tracking-[0.05em] text-[10.5px] sm:text-[12.5px] lg:text-[13px] leading-none text-slate-100 whitespace-nowrap">
+          <time className="font-display tabular-nums font-semibold tracking-[0.04em] text-[clamp(9px,2.3vw,13px)] [@media(max-height:480px)]:text-[10px] leading-none text-slate-100 whitespace-nowrap">
             {wibTime}
           </time>
         </div>

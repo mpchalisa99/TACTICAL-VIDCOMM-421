@@ -21,23 +21,21 @@ export const RuggedTabletFrame: React.FC<RuggedTabletFrameProps> = ({
   enabled,
   children,
 }) => {
-  // Pure edge-to-edge LCD mode (used automatically on installed PWA / Android tablet APK / small screens or user toggle)
+  // Pure edge-to-edge LCD mode (phones portrait/landscape, tablets, installed PWA, Capacitor Android APK)
   if (!enabled) {
     return (
-      <div className="relative h-[100dvh] w-full overflow-hidden bg-[#060a08] flex flex-col">
-        <div className="relative flex-1 min-h-0 w-full flex flex-col overflow-hidden">
-          {children}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-40 lcd-glass-reflection"
-          />
-        </div>
+      <div className="fixed inset-0 w-screen h-[100dvh] overflow-hidden select-none flex flex-col justify-between bg-[#050811]">
+        {children}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-40 lcd-glass-reflection"
+        />
       </div>
     );
   }
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden steel-surface-bg flex items-center justify-center p-2 sm:p-3 lg:p-4">
+    <div className="fixed inset-0 w-screen h-[100dvh] overflow-hidden select-none steel-surface-bg flex items-center justify-center p-2 sm:p-3 lg:p-4">
       {/* Rugged Military Android Tablet Chassis (100% UI contained inside the glass LCD) */}
       <div className="relative w-full h-full max-w-[1440px] max-h-[900px] rugged-shell rounded-[28px] sm:rounded-[34px] border-2 border-zinc-800/95 p-[14px] sm:p-[22px] lg:p-[26px] flex flex-col">
         {/* Thick Molded Corner Rubber Bumpers */}

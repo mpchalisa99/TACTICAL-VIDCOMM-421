@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Camera,
@@ -183,6 +183,88 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   ruggedFrameEnabled,
   onToggleRuggedFrame,
 }) => {
+  const [fsNotice, setFsNotice] = useState<string | null>(null);
+  const lastTapAtRef = useRef<number>(0);
+  const fsTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (fsTimerRef.current !== null) {
+        window.clearTimeout(fsTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showFsNotice = useCallback((label: string) => {
+    setFsNotice(label);
+    if (fsTimerRef.current !== null) {
+      window.clearTimeout(fsTimerRef.current);
+    }
+    fsTimerRef.current = window.setTimeout(() => {
+      setFsNotice(null);
+      fsTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  const toggleDocumentFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    try {
+      const isFs = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+      if (isFs) {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+        showFsNotice('MODE NORMAL');
+      } else {
+        if (root.requestFullscreen) {
+          await root.requestFullscreen();
+        } else if (root.webkitRequestFullscreen) {
+          await root.webkitRequestFullscreen();
+        }
+        showFsNotice('FULLSCREEN AKTIF');
+      }
+    } catch {
+      // Silently ignore when WebView/iframe blocks Fullscreen API
+    }
+  }, [showFsNotice]);
+
+  const isInteractiveTarget = (target: EventTarget | null): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    return Boolean(target.closest('button, input, textarea, select, label, a, [role="button"]'));
+  };
+
+  const handleStageDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (isInteractiveTarget(e.target)) return;
+      void toggleDocumentFullscreen();
+    },
+    [toggleDocumentFullscreen]
+  );
+
+  const handleStagePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType !== 'touch') return;
+      if (isInteractiveTarget(e.target)) return;
+      const now = Date.now();
+      if (now - lastTapAtRef.current < 320) {
+        lastTapAtRef.current = 0;
+        void toggleDocumentFullscreen();
+      } else {
+        lastTapAtRef.current = now;
+      }
+    },
+    [toggleDocumentFullscreen]
+  );
+
   const hostIpOnly = (discoveredHost || hostDisplay).split(':')[0] || 'LAN';
   const remoteCallsign =
     role === 'host'
@@ -427,10 +509,24 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     : localCallsign;
 
   return (
-    <main className="flex-1 min-h-0 w-full px-2 sm:px-3.5 pt-1.5 pb-1 bg-[#050907] flex flex-col">
-      {/* Clean Thin Emerald-Green Corner-Framed Video Stage */}
-      <div className="relative flex-1 min-h-0 w-full border border-emerald-500/40 bg-black overflow-hidden">
+    <main className="flex-1 min-h-0 w-full h-full px-1.5 sm:px-3 py-1 px-safe bg-[#050811] flex flex-col overflow-hidden">
+      {/* Clean Thin Emerald-Green Corner-Framed Video Stage (double-tap toggles fullscreen) */}
+      <div
+        onDoubleClick={handleStageDoubleClick}
+        onPointerUp={handleStagePointerUp}
+        className="relative flex-1 min-h-0 w-full h-full border border-emerald-500/40 bg-black overflow-hidden"
+      >
         <TacticalCornerFrame />
+
+        {fsNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute bottom-3 left-3 z-30 rounded bg-slate-950/90 border border-emerald-400/60 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-emerald-200 shadow-lg"
+          >
+            {fsNotice}
+          </div>
+        )}
 
         {layoutMode === 'split' ? (
           <div className="relative h-full w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-emerald-500/35">
@@ -511,11 +607,15 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             {renderAudioUnlockBanner()}
 
             {/* Bottom-Right Picture-in-Picture (PiP) — Label neatly INSIDE the PiP header bar */}
-            <div className="absolute bottom-3 right-4 sm:bottom-4 sm:right-4 z-20">
+            <div className="absolute bottom-2.5 right-3 sm:bottom-4 sm:right-4 z-20">
               <div
                 role="button"
                 tabIndex={0}
-                onClick={onToggleSwap}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSwap();
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
@@ -524,14 +624,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 }}
                 aria-label="Tukar tampilan layar penuh antara kamera lokal dan kabin lawan"
                 title="Klik untuk menukar layar penuh"
-                className="group w-[124px] sm:w-[164px] lg:w-[200px] overflow-hidden rounded border-2 border-emerald-400/80 bg-black shadow-[0_8px_24px_rgba(0,0,0,0.92)] cursor-pointer transition-transform duration-150 hover:border-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 flex flex-col"
+                className="group w-28 sm:w-44 md:w-48 overflow-hidden rounded border-2 border-emerald-400/80 bg-black shadow-[0_8px_24px_rgba(0,0,0,0.92)] cursor-pointer transition-transform duration-150 hover:border-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 flex flex-col"
               >
                 {/* Internal PiP Header Bar (prevents COMMAND POST (LOKAL) from colliding with top-right FPS/LATENCY) */}
-                <div className="pointer-events-none shrink-0 bg-slate-950/95 border-b border-emerald-500/40 px-1.5 sm:px-2 py-0.5 sm:py-1 flex items-center justify-between gap-1">
-                  <span className="font-display font-bold uppercase tracking-[0.035em] text-[8px] sm:text-[10px] leading-none text-emerald-100 truncate">
+                <div className="pointer-events-none shrink-0 bg-slate-950/95 border-b border-emerald-500/40 px-1.5 sm:px-2 py-0.5 flex items-center justify-between gap-1">
+                  <span className="font-display font-bold uppercase tracking-[0.03em] text-[7.5px] sm:text-[9.5px] leading-none text-emerald-100 truncate">
                     {pipHeaderLabel}
                   </span>
-                  <span className="flex items-center gap-1 shrink-0 text-emerald-300/90 group-hover:text-white transition-colors">
+                  <span className="flex items-center gap-0.5 sm:gap-1 shrink-0 text-emerald-300/90 group-hover:text-white transition-colors">
                     {!mainShowsLocal && isMicMuted && (
                       <MicOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-400" />
                     )}
@@ -539,8 +639,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                   </span>
                 </div>
 
-                {/* PiP 16:9 Video Viewport */}
-                <div className="relative w-full aspect-video bg-black overflow-hidden">
+                {/* Responsive PiP Video Viewport (w-28 h-20 on phones, w-44 h-28 on tablets) */}
+                <div className="relative w-full h-20 sm:h-28 [@media(max-height:460px)]:h-14 bg-black overflow-hidden">
                   {mainShowsLocal ? (
                     hasRemoteVideo ? (
                       <MediaVideo
@@ -549,9 +649,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                         onRegisterRemoteVideo={onRegisterRemoteVideo}
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-black text-center px-2">
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-black text-center px-1.5">
                         <span className="w-2 h-2 rounded-full bg-amber-400 animate-status-blink" />
-                        <span className="mt-1 font-mono text-[8px] text-amber-300 uppercase">
+                        <span className="mt-1 font-mono text-[7.5px] sm:text-[8.5px] text-amber-300 uppercase">
                           STANDBY LAWAN
                         </span>
                       </div>

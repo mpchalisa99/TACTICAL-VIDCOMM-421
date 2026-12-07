@@ -40,7 +40,9 @@ export default function App() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [framePref, setFramePref] = useState<boolean>(readInitialFramePref);
   const [isWideViewport, setIsWideViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+    typeof window !== 'undefined'
+      ? window.innerWidth >= 1024 && window.innerHeight >= 680
+      : true
   );
 
   // Inside native Capacitor Android APK, always render 100% edge-to-edge LCD without outer bezel
@@ -56,7 +58,7 @@ export default function App() {
     );
 
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)');
+    const mq = window.matchMedia('(min-width: 1024px) and (min-height: 680px)');
     const sync = () => setIsWideViewport(mq.matches);
     sync();
     mq.addEventListener('change', sync);

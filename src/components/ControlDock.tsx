@@ -77,27 +77,27 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           : 1;
 
   return (
-    <footer className="shrink-0 z-30 w-full cyber-dock-plate border-t border-emerald-500/30 pb-safe select-none">
+    <footer className="shrink-0 z-30 w-full cyber-dock-plate border-t border-emerald-500/30 pb-safe px-safe select-none overflow-hidden">
       {/* Row 1: Bottom Micro Status Strip (Battery+WiFi | WAKELOCK ACTIVE | Signal+Backup Battery) */}
-      <div className="px-3 sm:px-5 pt-1 pb-0.5 flex items-center justify-between gap-2">
+      <div className="px-2.5 sm:px-5 pt-0.5 sm:pt-1 pb-0.5 flex items-center justify-between gap-2">
         {/* Left: Segmented Battery & Wi-Fi */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <MiniBatteryIcon
             level={batteryLevel}
             charging={batteryCharging}
             segmented
           />
           {isBrowserOnline ? (
-            <Wifi className="w-3.5 h-3.5 text-[#66dc78]" aria-hidden="true" />
+            <Wifi className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#66dc78]" aria-hidden="true" />
           ) : (
-            <WifiOff className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+            <WifiOff className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300" aria-hidden="true" />
           )}
         </div>
 
         {/* Center: WAKELOCK ACTIVE + Optional Live Call Elapsed Timer */}
-        <div className="flex items-center justify-center gap-2 min-w-0">
+        <div className="flex items-center justify-center gap-1.5 sm:gap-2 min-w-0">
           <span
-            className={`font-display font-semibold uppercase tracking-[0.09em] text-[10.5px] sm:text-[12.5px] leading-none whitespace-nowrap ${
+            className={`font-display font-semibold uppercase tracking-[0.08em] text-[clamp(9px,2.2vw,12.5px)] [@media(max-height:480px)]:text-[9.5px] leading-none whitespace-nowrap truncate ${
               wakeLockActive ? 'text-[#5ee872]' : 'text-amber-300/90'
             }`}
           >
@@ -108,7 +108,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
               <span className="text-emerald-500/50 text-[10px]" aria-hidden="true">
                 •
               </span>
-              <span className="font-mono tabular-nums text-[10px] sm:text-[11px] leading-none text-emerald-200 whitespace-nowrap">
+              <span className="font-mono tabular-nums text-[clamp(9px,2.1vw,11px)] leading-none text-emerald-200 whitespace-nowrap">
                 {elapsedLabel}
               </span>
             </>
@@ -116,41 +116,43 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         </div>
 
         {/* Right: Signal Bars & Backup Battery Indicator */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <SignalBarsIcon activeBars={signalBars} />
-          <MiniBatteryIcon level={batteryLevel} charging={batteryCharging} />
+          <span className="hidden sm:inline-flex">
+            <MiniBatteryIcon level={batteryLevel} charging={batteryCharging} />
+          </span>
         </div>
       </div>
 
       {/* Row 2: Fully Contained Beveled Cybernetic 3-Pill Tactical Control Bar */}
       <nav
         aria-label="Kontrol Audio dan Kamera"
-        className="px-2 sm:px-4 pt-1 pb-2 sm:pb-2.5 flex items-center justify-center"
+        className="px-2 sm:px-4 pt-0.5 sm:pt-1 pb-1.5 sm:pb-2.5 [@media(max-height:480px)]:pb-1 flex items-center justify-center"
       >
-        <div className="pill-tray-bezel rounded-[18px] sm:rounded-[20px] px-2 sm:px-3 pt-1.5 pb-1 border border-zinc-400/40 flex items-center gap-2 sm:gap-3 max-w-full">
+        <div className="pill-tray-bezel rounded-[16px] sm:rounded-[20px] px-1.5 sm:px-3 pt-1 sm:pt-1.5 pb-1 border border-zinc-400/40 grid grid-cols-3 gap-1.5 sm:gap-3 w-full max-w-[clamp(260px,94vw,444px)]">
           {/* 1. MUTE MIC */}
           <button
             type="button"
             onClick={onToggleMic}
             aria-pressed={isMicMuted}
             aria-label={isMicMuted ? 'Aktifkan mikrofon' : 'Matikan mikrofon'}
-            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-xl"
+            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-xl min-w-0"
           >
             <span
-              className={`w-[86px] sm:w-[116px] lg:w-[132px] h-[34px] sm:h-[38px] rounded-full border flex items-center justify-center transition-all duration-150 group-active:scale-[0.97] ${
+              className={`w-full h-[clamp(30px,5.2dvh,38px)] [@media(max-height:480px)]:h-7 rounded-full border flex items-center justify-center transition-all duration-150 group-active:scale-[0.97] ${
                 isMicMuted
                   ? 'pill-btn-crimson border-red-300/65 text-white'
                   : 'pill-btn-gunmetal border-zinc-500/65 text-slate-100'
               }`}
             >
               {isMicMuted ? (
-                <MicOff className="w-4 h-4 sm:w-5 sm:h-5" />
+                <MicOff className="w-4 h-4 sm:w-5 sm:h-5 [@media(max-height:480px)]:w-3.5 [@media(max-height:480px)]:h-3.5" />
               ) : (
-                <Mic className="w-4 h-4 sm:w-5 sm:h-5" />
+                <Mic className="w-4 h-4 sm:w-5 sm:h-5 [@media(max-height:480px)]:w-3.5 [@media(max-height:480px)]:h-3.5" />
               )}
             </span>
             <span
-              className={`mt-1 font-display font-semibold uppercase tracking-[0.07em] text-[9.5px] sm:text-[10.5px] leading-none whitespace-nowrap ${
+              className={`mt-0.5 sm:mt-1 font-display font-semibold uppercase tracking-[0.06em] text-[clamp(8.5px,2.2vw,10.5px)] [@media(max-height:480px)]:text-[8.5px] leading-none whitespace-nowrap truncate max-w-full ${
                 isMicMuted ? 'text-rose-300' : 'text-slate-200'
               }`}
             >
@@ -164,23 +166,23 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             onClick={onToggleCam}
             aria-pressed={isCamOff}
             aria-label={isCamOff ? 'Nyalakan kamera' : 'Matikan kamera'}
-            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-xl"
+            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-xl min-w-0"
           >
             <span
-              className={`w-[86px] sm:w-[116px] lg:w-[132px] h-[34px] sm:h-[38px] rounded-full border flex items-center justify-center transition-all duration-150 group-active:scale-[0.97] ${
+              className={`w-full h-[clamp(30px,5.2dvh,38px)] [@media(max-height:480px)]:h-7 rounded-full border flex items-center justify-center transition-all duration-150 group-active:scale-[0.97] ${
                 isCamOff
                   ? 'pill-btn-crimson border-red-300/65 text-white'
                   : 'pill-btn-emerald border-emerald-300/65 text-white'
               }`}
             >
               {isCamOff ? (
-                <VideoOff className="w-4 h-4 sm:w-5 sm:h-5" />
+                <VideoOff className="w-4 h-4 sm:w-5 sm:h-5 [@media(max-height:480px)]:w-3.5 [@media(max-height:480px)]:h-3.5" />
               ) : (
-                <Video className="w-4 h-4 sm:w-5 sm:h-5" />
+                <Video className="w-4 h-4 sm:w-5 sm:h-5 [@media(max-height:480px)]:w-3.5 [@media(max-height:480px)]:h-3.5" />
               )}
             </span>
             <span
-              className={`mt-1 font-display font-semibold uppercase tracking-[0.07em] text-[9.5px] sm:text-[10.5px] leading-none whitespace-nowrap ${
+              className={`mt-0.5 sm:mt-1 font-display font-semibold uppercase tracking-[0.06em] text-[clamp(8.5px,2.2vw,10.5px)] [@media(max-height:480px)]:text-[8.5px] leading-none whitespace-nowrap truncate max-w-full ${
                 isCamOff ? 'text-rose-300' : 'text-emerald-200'
               }`}
             >
@@ -193,12 +195,12 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             type="button"
             onClick={onFlipCamera}
             aria-label={`Tukar kamera (saat ini ${facingMode === 'user' ? 'depan' : 'belakang'})`}
-            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-xl"
+            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-xl min-w-0"
           >
-            <span className="w-[86px] sm:w-[116px] lg:w-[132px] h-[34px] sm:h-[38px] rounded-full border pill-btn-gunmetal border-zinc-500/65 text-slate-100 flex items-center justify-center transition-all duration-150 group-active:scale-[0.97]">
-              <SwitchCamera className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span className="w-full h-[clamp(30px,5.2dvh,38px)] [@media(max-height:480px)]:h-7 rounded-full border pill-btn-gunmetal border-zinc-500/65 text-slate-100 flex items-center justify-center transition-all duration-150 group-active:scale-[0.97]">
+              <SwitchCamera className="w-4 h-4 sm:w-5 sm:h-5 [@media(max-height:480px)]:w-3.5 [@media(max-height:480px)]:h-3.5" />
             </span>
-            <span className="mt-1 font-display font-semibold uppercase tracking-[0.07em] text-[9.5px] sm:text-[10.5px] leading-none text-slate-200 whitespace-nowrap">
+            <span className="mt-0.5 sm:mt-1 font-display font-semibold uppercase tracking-[0.06em] text-[clamp(8.5px,2.2vw,10.5px)] [@media(max-height:480px)]:text-[8.5px] leading-none text-slate-200 whitespace-nowrap truncate max-w-full">
               FLIP CAMERA
             </span>
           </button>

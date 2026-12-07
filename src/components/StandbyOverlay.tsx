@@ -132,10 +132,12 @@ export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
           : 'AUTO-SCAN LAN AKTIF';
 
   return (
-    <div className="relative h-full w-full flex flex-col items-center justify-center px-3 sm:px-4 tactical-stage-bg overflow-y-auto tactical-scroll">
+    <div className="relative h-full w-full flex flex-col items-center justify-center px-2.5 sm:px-4 py-2 tactical-stage-bg overflow-hidden">
       <div
-        className={`relative z-20 w-full rounded-xl bg-slate-950/92 border border-emerald-500/35 shadow-[0_18px_46px_rgba(0,0,0,0.85)] text-center my-auto ${
-          compact ? 'max-w-xs px-3.5 py-3.5' : 'max-w-[440px] px-4 sm:px-6 py-4 sm:py-5 mb-12 sm:mb-0'
+        className={`relative z-20 w-full rounded-xl bg-slate-950/92 border border-emerald-500/35 shadow-[0_18px_46px_rgba(0,0,0,0.85)] text-center my-auto max-h-full overflow-y-auto tactical-scroll ${
+          compact
+            ? 'max-w-xs px-3 py-2.5'
+            : 'max-w-[clamp(260px,92vw,440px)] px-3.5 sm:px-6 py-3 sm:py-5 [@media(max-height:520px)]:py-2 [@media(max-height:520px)]:px-3.5'
         }`}
       >
         {/* Status LED + Quick Role Switch in Top Row */}
