@@ -1,0 +1,6 @@
+{
+  "name": "TACTICAL-VIDCOMM 421",
+  "description": "COMMAND POST ↔ FDC • OFFLINE LAN VIDEO INTERCOM",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
