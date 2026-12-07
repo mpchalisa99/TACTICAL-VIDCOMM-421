@@ -120,12 +120,12 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
   const statusText = isActive
     ? `LINK ACTIVE • LAN P2P (HOST: ${hostIpOnly})`
     : isNegotiating
-      ? `NEGOTIATING HANDSHAKE • LAN P2P (HOST: ${hostIpOnly})`
+      ? `HANDSHAKE SDP • LAN P2P (HOST: ${hostIpOnly})`
       : isReady
         ? `SIGNALING READY • LAN P2P (HOST: ${hostIpOnly})`
         : isManual
-          ? 'QR PAIRING OFFLINE • MENUNGGU KODE'
-          : `SCANNING ${hostDisplay}...`;
+          ? `DIRECT QR READY • OFFLINE LAN (HOST: ${hostIpOnly})`
+          : `SCANNING ${hostDisplay} • QR SIAGA`;
 
   const dotClass = isActive
     ? 'bg-emerald-400 shadow-[0_0_10px_rgba(74,222,128,0.95)]'

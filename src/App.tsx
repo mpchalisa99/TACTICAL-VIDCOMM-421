@@ -46,7 +46,6 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
 
-  // Track viewport width so small portrait phones automatically go edge-to-edge
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 768px)');
     const sync = () => setIsWideViewport(mq.matches);
@@ -55,7 +54,6 @@ export default function App() {
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  // Tick elapsed call timer only while P2P link is live
   useEffect(() => {
     if (!vidcomm.connectedSince) return;
     setNowMs(Date.now());
@@ -63,7 +61,6 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [vidcomm.connectedSince]);
 
-  // Close open modals with Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -88,8 +85,6 @@ export default function App() {
     });
   };
 
-  // Installed standalone PWA / Capacitor Android tablets render pure edge-to-edge LCD;
-  // desktop & wide browser previews show the rugged military tablet chassis (toggleable).
   const canShowFrame = isWideViewport && !isInstalled;
   const ruggedFrameActive = canShowFrame && framePref;
   const showPwaInstall = !isInstalled && (isInstallable || isIOS);
@@ -105,7 +100,7 @@ export default function App() {
   return (
     <>
       <RuggedTabletFrame enabled={ruggedFrameActive}>
-        {/* 1. Olive Camo Tactical Header + Telemetry Sub-Strip (100% inside LCD) */}
+        {/* 1. Olive Camo Tactical Header + Telemetry Sub-Strip */}
         <TacticalHeader
           linkStatus={vidcomm.linkStatus}
           hostDisplay={vidcomm.hostDisplay}
@@ -115,27 +110,38 @@ export default function App() {
           isBrowserOnline={isBrowserOnline}
         />
 
-        {/* 2. Notched Green Tactical Video Stage + Twin Radars + Amber PiP (100% inside LCD) */}
+        {/* 2. Notched Green Tactical Video Stage + Twin Radars + Inline Offline QR Pairing + Amber PiP */}
         <VideoStage
           role={vidcomm.role}
           onRoleChange={vidcomm.setRole}
           hostAddress={vidcomm.hostAddress}
+          hostDisplay={vidcomm.hostDisplay}
           onHostAddressChange={vidcomm.setHostAddress}
           layoutMode={vidcomm.layoutMode}
           onLayoutModeChange={vidcomm.setLayoutMode}
           linkStatus={vidcomm.linkStatus}
           linkStats={vidcomm.linkStats}
+          wsUnavailable={vidcomm.wsUnavailable}
           reconnectAttempts={vidcomm.reconnectAttempts}
           mixedContentBlocked={vidcomm.mixedContentBlocked}
           localStream={vidcomm.localStream}
           remoteStream={vidcomm.remoteStream}
           mediaError={vidcomm.mediaError}
+          isCameraSwitching={vidcomm.isCameraSwitching}
           isMicMuted={vidcomm.isMicMuted}
           isCamOff={vidcomm.isCamOff}
           facingMode={vidcomm.facingMode}
           isSwapped={vidcomm.isSwapped}
+          manualPairing={vidcomm.manualPairing}
+          qrModalOpen={qrOpen}
           onToggleSwap={vidcomm.toggleSwap}
-          onRetryLocalMedia={() => void vidcomm.retryLocalMedia()}
+          onRetryLocalMedia={vidcomm.retryLocalMedia}
+          onSetCameraFacing={vidcomm.setCameraFacing}
+          onFlipCamera={vidcomm.flipCamera}
+          onCreateOffer={vidcomm.createManualOffer}
+          onAcceptOfferCreateAnswer={vidcomm.acceptManualOfferAndCreateAnswer}
+          onApplyAnswer={vidcomm.applyManualAnswer}
+          onResetManual={vidcomm.resetManualPairing}
           onForceReconnect={vidcomm.forceReconnect}
           onOpenQrPairing={() => setQrOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -146,7 +152,7 @@ export default function App() {
           onTriggerPwaInstall={handleTriggerPwaInstall}
         />
 
-        {/* 3. Fully Contained Bottom Status Strip & Cybernetic 3-Pill Control Dock (100% inside LCD) */}
+        {/* 3. Fully Contained Bottom Status Strip & Cybernetic 3-Pill Control Dock */}
         <ControlDock
           isMicMuted={vidcomm.isMicMuted}
           isCamOff={vidcomm.isCamOff}
@@ -163,18 +169,27 @@ export default function App() {
         />
       </RuggedTabletFrame>
 
-      {/* Backup Offline QR / Code Pairing Modal */}
+      {/* Full Modal: Direct QR Offline Pairing + Auto-WS Server / APK Capacitor Tab */}
       <QrPairingModal
         open={qrOpen}
         onClose={() => setQrOpen(false)}
         role={vidcomm.role}
+        onRoleChange={vidcomm.setRole}
         hostDisplay={vidcomm.hostDisplay}
+        mixedContentBlocked={vidcomm.mixedContentBlocked}
         linkActive={vidcomm.linkStatus === 'active'}
+        localStream={vidcomm.localStream}
+        facingMode={vidcomm.facingMode}
+        isCameraSwitching={vidcomm.isCameraSwitching}
+        mediaError={vidcomm.mediaError}
         manualPairing={vidcomm.manualPairing}
         onCreateOffer={vidcomm.createManualOffer}
         onAcceptOfferCreateAnswer={vidcomm.acceptManualOfferAndCreateAnswer}
         onApplyAnswer={vidcomm.applyManualAnswer}
         onResetManual={vidcomm.resetManualPairing}
+        onSetCameraFacing={vidcomm.setCameraFacing}
+        onFlipCamera={vidcomm.flipCamera}
+        onRetryLocalMedia={vidcomm.retryLocalMedia}
       />
 
       {/* Role / Host IP / Layout / WakeLock Settings Modal */}

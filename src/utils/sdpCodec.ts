@@ -30,8 +30,9 @@ function fromBase64Url(input: string): Uint8Array {
 }
 
 /**
- * Normalizes line endings and trims non-essential duplicate extension whitespace
- * without breaking WebRTC SDP compliance, keeping QR codes compact and fast to scan.
+ * Keeps only pure local LAN Host ICE candidates (strips srflx/relay and redundant
+ * TCP host candidates when at least one UDP host candidate is present) so QR codes
+ * remain less dense and faster for Android tablet cameras to decode offline.
  */
 function compactSdp(rawSdp: string): string {
   const lines = rawSdp
@@ -40,11 +41,17 @@ function compactSdp(rawSdp: string): string {
     .map((line) => line.trim())
     .filter(Boolean);
 
-  // Exclude relay/srflx candidates just in case a browser exposes any cached entry;
-  // keep pure local LAN host/mDNS candidates for offline operation.
+  const hasUdpHost = lines.some(
+    (line) =>
+      line.startsWith('a=candidate:') &&
+      line.includes(' typ host') &&
+      /\s(udp|UDP)\s/.test(line)
+  );
+
   const filtered = lines.filter((line) => {
     if (line.startsWith('a=candidate:')) {
-      return line.includes(' typ host');
+      if (!line.includes(' typ host')) return false;
+      if (hasUdpHost && /\s(tcp|TCP)\s/.test(line)) return false;
     }
     return true;
   });
@@ -88,11 +95,13 @@ export function decodePairingPacket(rawInput: string): PairingPacket {
       }
       return { type, sdp };
     } catch {
-      throw new Error('Kode pairing tidak valid atau terpotong. Salin/scan ulang kode lengkap.');
+      throw new Error(
+        'Kode SDP tidak valid atau terpotong. Scan ulang QR atau salin kode lengkap.'
+      );
     }
   }
 
-  // Fallback for raw JSON SDP pasted from external diagnostic tools
+  // Fallback for raw JSON SDP pasted from external tools
   try {
     const parsed = JSON.parse(rawInput.trim()) as Partial<PairingPacket>;
     if ((parsed.type === 'offer' || parsed.type === 'answer') && typeof parsed.sdp === 'string') {
@@ -106,16 +115,26 @@ export function decodePairingPacket(rawInput: string): PairingPacket {
 }
 
 /**
- * Extracts local LAN host candidate IPs from an SDP string for operator visibility.
+ * Extracts local LAN host candidate addresses (IPv4 / mDNS) from an SDP string.
  */
 export function extractHostCandidates(sdp: string): string[] {
-  const found = new Set<string>();
+  const ipv4: string[] = [];
+  const other: string[] = [];
+  const seen = new Set<string>();
   const regex = /^a=candidate:\S+\s+\d+\s+\S+\s+\d+\s+(\S+)\s+(\d+)\s+typ host/gm;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(sdp)) !== null) {
     const addr = match[1];
     const port = match[2];
-    found.add(`${addr}:${port}`);
+    const key = `${addr}:${port}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) {
+      ipv4.push(key);
+    } else {
+      other.push(key);
+    }
   }
-  return Array.from(found);
+  // Prefer concrete LAN IPv4 addresses (e.g. 192.168.1.x) first
+  return [...ipv4, ...other];
 }
