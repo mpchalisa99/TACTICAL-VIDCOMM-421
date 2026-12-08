@@ -8,6 +8,7 @@ import {
   MicOff,
   Minimize2,
   PictureInPicture2,
+  Power,
   RefreshCw,
   SlidersHorizontal,
   VideoOff,
@@ -141,6 +142,9 @@ interface VideoStageProps {
   onRetryLocalMedia: () => Promise<void>;
   onRefreshConnection: (options?: RefreshConnectionOptions) => Promise<void>;
   onOpenSettings: () => void;
+  onRequestExit: () => void;
+  wakeLockActive: boolean;
+  elapsedLabel: string | null;
   showFrameToggle: boolean;
   ruggedFrameEnabled: boolean;
   onToggleRuggedFrame: () => void;
@@ -179,6 +183,9 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   onRetryLocalMedia,
   onRefreshConnection,
   onOpenSettings,
+  onRequestExit,
+  wakeLockActive,
+  elapsedLabel,
   showFrameToggle,
   ruggedFrameEnabled,
   onToggleRuggedFrame,
@@ -481,6 +488,41 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           )}
         </button>
       )}
+
+      {/* Tombol Exit APK */}
+      <button
+        type="button"
+        onClick={onRequestExit}
+        title="Keluar Aplikasi (Exit APK)"
+        aria-label="Keluar dari aplikasi APK"
+        className="h-7 sm:h-8 px-1.5 sm:px-2 rounded bg-rose-950/85 hover:bg-rose-800/90 border border-rose-500/65 hover:border-rose-300 text-rose-200 hover:text-white font-mono text-[9.5px] font-semibold uppercase tracking-wide flex items-center gap-1 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 whitespace-nowrap"
+      >
+        <Power className="w-3.5 h-3.5 shrink-0" />
+        <span className="hidden sm:inline">EXIT</span>
+      </button>
+    </div>
+  );
+
+  const renderWakeLockMicroBadge = () => (
+    <div className="pointer-events-none absolute bottom-2 left-2.5 sm:bottom-3 sm:left-3 z-20 inline-flex items-center gap-1.5 rounded bg-slate-950/75 border border-emerald-500/30 px-1.5 py-0.5 backdrop-blur-xs">
+      <span
+        className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+          wakeLockActive ? 'bg-[#5ee872]' : 'bg-amber-300/90'
+        }`}
+        aria-hidden="true"
+      />
+      <span
+        className={`font-mono uppercase tracking-[0.06em] text-[8.5px] sm:text-[9.5px] leading-none whitespace-nowrap ${
+          wakeLockActive ? 'text-[#5ee872]' : 'text-amber-200/90'
+        }`}
+      >
+        {wakeLockActive ? 'WAKELOCK ACTIVE' : 'WAKELOCK STANDBY'}
+      </span>
+      {elapsedLabel && (
+        <span className="font-mono tabular-nums text-[8.5px] sm:text-[9.5px] leading-none text-emerald-100/95 border-l border-emerald-500/35 pl-1.5 whitespace-nowrap">
+          {elapsedLabel}
+        </span>
+      )}
     </div>
   );
 
@@ -509,12 +551,12 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     : localCallsign;
 
   return (
-    <main className="flex-1 min-h-0 w-full h-full px-1.5 sm:px-3 py-1 px-safe bg-[#050811] flex flex-col overflow-hidden">
-      {/* Clean Thin Emerald-Green Corner-Framed Video Stage (double-tap toggles fullscreen) */}
+    <main className="flex-1 min-h-0 w-full h-full p-0 m-0 bg-black flex flex-col overflow-hidden">
+      {/* 100% Edge-to-Edge Video Stage (double-tap toggles fullscreen) */}
       <div
         onDoubleClick={handleStageDoubleClick}
         onPointerUp={handleStagePointerUp}
-        className="relative flex-1 min-h-0 w-full h-full border border-emerald-500/40 bg-black overflow-hidden"
+        className="relative flex-1 min-h-0 w-full h-full bg-black overflow-hidden"
       >
         <TacticalCornerFrame />
 
@@ -522,7 +564,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute bottom-3 left-3 z-30 rounded bg-slate-950/90 border border-emerald-400/60 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-emerald-200 shadow-lg"
+            className="pointer-events-none absolute bottom-8 left-2.5 sm:bottom-9 sm:left-3 z-30 rounded bg-slate-950/90 border border-emerald-400/60 px-2 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.08em] text-emerald-200 shadow-lg"
           >
             {fsNotice}
           </div>
@@ -541,12 +583,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               ) : (
                 <StandbyOverlay {...standbyProps} compact />
               )}
-              <div className="pointer-events-none absolute top-3 left-4 max-w-[70%] truncate z-20 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+              <div className="pointer-events-none absolute top-2.5 left-3 max-w-[70%] truncate z-20 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
                 {remoteCallsign}
               </div>
-              <div className="pointer-events-none absolute bottom-2 left-4 z-20 font-mono text-[10px] text-emerald-300 drop-shadow">
-                {hasRemoteVideo ? '● LIVE P2P' : '● STANDBY'}
-              </div>
+              {renderWakeLockMicroBadge()}
               {renderAudioUnlockBanner()}
             </section>
 
@@ -588,14 +628,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             />
 
             {/* Top-Left Feed Label (clamped so it never crosses top-right telemetry) */}
-            <div className="pointer-events-none absolute top-3 left-4 max-w-[46%] sm:max-w-[54%] z-20">
+            <div className="pointer-events-none absolute top-2.5 left-3 sm:top-3 sm:left-4 max-w-[44%] sm:max-w-[52%] z-20">
               <div className="font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)] truncate">
                 {mainShowsLocal ? localFullCallsign : remoteCallsign}
               </div>
             </div>
 
             {/* Top-Right Compact FPS / LATENCY (top-3 right-4) + Corner Tools */}
-            <div className="pointer-events-none absolute top-3 right-4 z-20 flex flex-col items-end">
+            <div className="pointer-events-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 flex flex-col items-end">
               {hasRemoteVideo && (
                 <div className="rounded bg-slate-950/75 border border-emerald-500/30 px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-emerald-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] whitespace-nowrap">
                   {telemetryLine}
@@ -604,10 +644,13 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               {renderCornerTools()}
             </div>
 
+            {/* Bottom-Left Tiny WakeLock Micro-Badge (freed vertical space from bottom dock) */}
+            {renderWakeLockMicroBadge()}
+
             {renderAudioUnlockBanner()}
 
             {/* Bottom-Right Picture-in-Picture (PiP) — Label neatly INSIDE the PiP header bar */}
-            <div className="absolute bottom-2.5 right-3 sm:bottom-4 sm:right-4 z-20">
+            <div className="absolute bottom-2 right-2.5 sm:bottom-3 sm:right-3 z-20">
               <div
                 role="button"
                 tabIndex={0}

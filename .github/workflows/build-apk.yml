@@ -215,6 +215,7 @@ jobs:
           import android.os.Bundle;
           import android.util.Log;
           import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
           import android.webkit.PermissionRequest;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
@@ -285,6 +286,8 @@ jobs:
                   settings.setMediaPlaybackRequiresUserGesture(false);
                   settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
+                  webView.addJavascriptInterface(new AppExitBridge(), "AndroidApp");
+
                   webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
                       @Override
                       public void onPermissionRequest(final PermissionRequest request) {
@@ -297,6 +300,21 @@ jobs:
                           });
                       }
                   });
+              }
+
+              private final class AppExitBridge {
+                  @JavascriptInterface
+                  public void exitApp() {
+                      runOnUiThread(() -> {
+                          stopEmbeddedSignalingServer();
+                          try {
+                              finishAndRemoveTask();
+                          } catch (Exception ignored) {
+                              finishAffinity();
+                          }
+                          android.os.Process.killProcess(android.os.Process.myPid());
+                      });
+                  }
               }
 
               private void startEmbeddedSignalingServer() {
@@ -314,8 +332,7 @@ jobs:
                   }
               }
 
-              @Override
-              public void onDestroy() {
+              private void stopEmbeddedSignalingServer() {
                   if (signalingServer != null) {
                       try {
                           signalingServer.stop(500);
@@ -325,6 +342,11 @@ jobs:
                           signalingServer = null;
                       }
                   }
+              }
+
+              @Override
+              public void onDestroy() {
+                  stopEmbeddedSignalingServer();
                   super.onDestroy();
               }
 

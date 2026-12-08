@@ -6,6 +6,7 @@ import {
   Network,
   PhoneOff,
   PictureInPicture2,
+  Power,
   RefreshCw,
   SlidersHorizontal,
   Sun,
@@ -42,6 +43,7 @@ interface NetworkSettingsModalProps {
   wakeLockSupported: boolean;
   onRefreshConnection: (options?: RefreshConnectionOptions) => Promise<void>;
   onDisconnectCall: () => void;
+  onRequestExit: () => void;
 }
 
 const SIGNALING_SERVER_SNIPPET = `// Server WebSocket LAN (port 8080) — untuk APK Command Post / Mini-PC Host
@@ -90,6 +92,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
   wakeLockSupported,
   onRefreshConnection,
   onDisconnectCall,
+  onRequestExit,
 }) => {
   const [draftHost, setDraftHost] = useState(hostAddress);
   const [showServerRef, setShowServerRef] = useState(false);
@@ -406,13 +409,28 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
                   onDisconnectCall();
                   onClose();
                 }}
-                className="w-full min-h-[42px] rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/50 text-rose-200 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                className="w-full min-h-[42px] rounded-lg bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/50 text-amber-200 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <PhoneOff className="w-4 h-4" />
                 <span>Putus &amp; Sambung Ulang Video</span>
               </button>
             </div>
           )}
+
+          {/* Exit APK button */}
+          <div className="border-t border-slate-800 pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onRequestExit();
+              }}
+              className="w-full min-h-[44px] rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/60 text-rose-100 font-display font-bold uppercase tracking-[0.07em] text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Power className="w-4 h-4 text-rose-300" />
+              <span>KELUAR APLIKASI (EXIT APK)</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
