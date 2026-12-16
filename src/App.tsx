@@ -170,23 +170,22 @@ export default function App() {
         {/* 1. Slim Tactical Top Header Bar + Single Merged Status/Clock Strip */}
         <TacticalHeader
           linkStatus={vidcomm.linkStatus}
-          isScanning={vidcomm.isRefreshing || (vidcomm.role === 'client' && vidcomm.isScanningSubnet)}
+          isScanning={vidcomm.isRefreshing || vidcomm.isScanningSubnet || vidcomm.autoRole === 'scanning'}
           wibTime={device.wibTime}
         />
 
         {/* 2. 100% Edge-to-Edge Video Stage + WakeLock Micro-Badge + Exit APK + PiP */}
         <VideoStage
-          role={vidcomm.role}
-          onRoleChange={vidcomm.setRole}
-          hostAddress={vidcomm.hostAddress}
-          hostDisplay={vidcomm.hostDisplay}
+          autoRole={vidcomm.autoRole}
           activeWsUrl={vidcomm.activeWsUrl}
           localIp={vidcomm.localIp}
+          peerLocalIp={vidcomm.peerLocalIp}
           isDetectingIp={vidcomm.isDetectingIp}
           isScanningSubnet={vidcomm.isScanningSubnet}
           scanProgress={vidcomm.scanProgress}
           isRefreshing={vidcomm.isRefreshing}
           discoveredHost={vidcomm.discoveredHost}
+          isNetworkOffline={vidcomm.isNetworkOffline}
           layoutMode={vidcomm.layoutMode}
           onLayoutModeChange={vidcomm.setLayoutMode}
           linkStatus={vidcomm.linkStatus}
@@ -230,15 +229,14 @@ export default function App() {
         />
       </RuggedTabletFrame>
 
-      {/* Station Role & LAN Host IP Settings Modal */}
+      {/* Zero-Touch Network Diagnostics & Display Settings Modal */}
       <NetworkSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        role={vidcomm.role}
-        onRoleChange={vidcomm.setRole}
-        hostAddress={vidcomm.hostAddress}
+        autoRole={vidcomm.autoRole}
         activeWsUrl={vidcomm.activeWsUrl}
         localIp={vidcomm.localIp}
+        peerLocalIp={vidcomm.peerLocalIp}
         isDetectingIp={vidcomm.isDetectingIp}
         isScanningSubnet={vidcomm.isScanningSubnet}
         isRefreshing={vidcomm.isRefreshing}

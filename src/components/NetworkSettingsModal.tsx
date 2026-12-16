@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   Columns2,
@@ -11,24 +11,18 @@ import {
   SlidersHorizontal,
   Sun,
   Terminal,
+  Wifi,
   X,
 } from 'lucide-react';
-import {
-  HOST_LOCAL_ADDRESS,
-  type CabinRole,
-  type LinkStatus,
-  type RefreshConnectionOptions,
-  type VideoLayoutMode,
-} from '../hooks/useTacticalVidcomm';
+import type { AutoRole, LinkStatus, VideoLayoutMode } from '../hooks/useTacticalVidcomm';
 
 interface NetworkSettingsModalProps {
   open: boolean;
   onClose: () => void;
-  role: CabinRole;
-  onRoleChange: (role: CabinRole) => void;
-  hostAddress: string;
+  autoRole: AutoRole;
   activeWsUrl: string;
   localIp: string | null;
+  peerLocalIp: string | null;
   isDetectingIp: boolean;
   isScanningSubnet: boolean;
   isRefreshing: boolean;
@@ -41,13 +35,13 @@ interface NetworkSettingsModalProps {
   localCandidates: string[];
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
-  onRefreshConnection: (options?: RefreshConnectionOptions) => Promise<void>;
+  onRefreshConnection: () => Promise<void>;
   onDisconnectCall: () => void;
   onRequestExit: () => void;
 }
 
-const SIGNALING_SERVER_SNIPPET = `// Server WebSocket LAN (port 8080) — untuk APK Command Post / Mini-PC Host
-// npm init -y && npm i ws && node signaling-server.mjs
+const SIGNALING_SERVER_SNIPPET = `// Server WebSocket LAN (port 8080) — tertanam otomatis di APK Android
+// Untuk pengujian Node.js di PC: npm init -y && npm i ws && node signaling-server.mjs
 import { WebSocketServer } from 'ws';
 
 const wss = new WebSocketServer({ host: '0.0.0.0', port: 8080 });
@@ -73,11 +67,10 @@ wss.on('connection', (ws) => {
 export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
   open,
   onClose,
-  role,
-  onRoleChange,
-  hostAddress,
+  autoRole,
   activeWsUrl,
   localIp,
+  peerLocalIp,
   isDetectingIp,
   isScanningSubnet,
   isRefreshing,
@@ -94,26 +87,19 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
   onDisconnectCall,
   onRequestExit,
 }) => {
-  const [draftHost, setDraftHost] = useState(hostAddress);
   const [showServerRef, setShowServerRef] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
 
-  useEffect(() => {
-    setDraftHost(hostAddress);
-  }, [hostAddress, open]);
-
   if (!open) return null;
 
-  const isBusy = isRefreshing || (role === 'client' && isScanningSubnet);
+  const isBusy = isRefreshing || isScanningSubnet;
 
-  const applyManualHost = () => {
-    const cleaned = draftHost.trim();
-    if (cleaned) {
-      void onRefreshConnection({ manualHost: cleaned });
-    } else {
-      void onRefreshConnection({ clearSavedIp: true });
-    }
-  };
+  const autoRoleText =
+    autoRole === 'host'
+      ? 'AUTO-HOST (Server Lokal :8080)'
+      : autoRole === 'client'
+        ? `AUTO-CLIENT (${discoveredHost || 'LAN'})`
+        : 'MEMINDAI SUBNET (1,5s)...';
 
   const handleCopySnippet = async () => {
     try {
@@ -145,13 +131,13 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
               id="settings-modal-title"
               className="font-display font-bold uppercase tracking-[0.06em] text-sm sm:text-base text-slate-100"
             >
-              Pengaturan Pos &amp; Jaringan LAN
+              Diagnostik Zero-Touch &amp; Tampilan
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup pengaturan"
+            aria-label="Tutup diagnostik"
             className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-800 hover:border-slate-600 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -160,8 +146,8 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5 space-y-5">
-          {/* Detected Local Device IP + Prominent REFRESH KONEKSI */}
-          <div className="rounded-lg bg-slate-900/90 border border-emerald-500/35 p-3.5 space-y-3">
+          {/* Read-only Zero-Touch Network Card */}
+          <div className="rounded-lg bg-slate-900/90 border border-emerald-500/35 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-slate-300">
                 <Network className="w-3.5 h-3.5 text-emerald-400" />
@@ -176,113 +162,37 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
                   ? localIp
                   : isDetectingIp
                     ? 'Mendeteksi IP Wi-Fi...'
-                    : 'Menunggu Wi-Fi / izin'}
+                    : 'Menunggu Wi-Fi aktif'}
               </span>
             </div>
 
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-slate-300">
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+                <span>PERAN OTOMATIS</span>
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-emerald-200 text-right">
+                {autoRoleText}
+              </span>
+            </div>
+
+            <p className="text-[11px] text-slate-400 leading-relaxed pt-1 border-t border-slate-800/80">
+              Mode <span className="text-emerald-300 font-medium">Zero-Touch Auto-Connect</span>{' '}
+              memilih HOST atau CLIENT secara otomatis saat Wi-Fi tersambung (tie-breaker IP
+              tertinggi, pemulihan putus otomatis 1 detik).
+            </p>
+
             <button
               type="button"
-              onClick={() => void onRefreshConnection({ clearSavedIp: role === 'client' })}
+              onClick={() => void onRefreshConnection()}
               disabled={isRefreshing}
-              className="w-full min-h-[44px] px-4 rounded-lg bg-emerald-600/25 hover:bg-emerald-500/35 disabled:opacity-80 border border-emerald-400/75 text-emerald-100 font-display font-bold uppercase tracking-[0.07em] text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full min-h-[42px] px-4 rounded-lg bg-emerald-600/25 hover:bg-emerald-500/35 disabled:opacity-80 border border-emerald-400/75 text-emerald-100 font-display font-bold uppercase tracking-[0.07em] text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <RefreshCw
                 className={`w-4 h-4 text-emerald-300 ${isBusy ? 'animate-spin' : ''}`}
               />
-              <span>
-                {isRefreshing
-                  ? 'MEMINDAI JARINGAN LOKAL...'
-                  : 'REFRESH KONEKSI (SCAN ULANG LAN)'}
-              </span>
+              <span>{isBusy ? 'MEMINDAI JARINGAN LOKAL...' : 'PINDAI ULANG OTOMATIS'}</span>
             </button>
-          </div>
-
-          {/* Role Selection */}
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-200">
-              Posisi Pos Tablet (tersimpan otomatis)
-            </p>
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                type="button"
-                onClick={() => onRoleChange('host')}
-                className={`min-h-[50px] px-3.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                  role === 'host'
-                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
-                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
-                }`}
-              >
-                <span className="block font-display font-bold uppercase tracking-[0.04em] text-xs sm:text-sm">
-                  COMMAND POST (HOST)
-                </span>
-                <span className="block font-mono text-[10.5px] text-emerald-300/85">
-                  Terhubung ke server lokal APK: ws://{HOST_LOCAL_ADDRESS}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onRoleChange('client')}
-                className={`min-h-[50px] px-3.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                  role === 'client'
-                    ? 'bg-amber-500/20 border-amber-400 text-amber-100'
-                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
-                }`}
-              >
-                <span className="block font-display font-bold uppercase tracking-[0.04em] text-xs sm:text-sm">
-                  CABIN FDC (CLIENT)
-                </span>
-                <span className="block font-mono text-[10.5px] text-amber-200/85">
-                  Auto-scan semua subnet Wi-Fi &amp; Hotspot (port :8080)
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* Optional Client Host WebSocket IP */}
-          <div className="space-y-2 border-t border-slate-800 pt-4">
-            <label htmlFor="settings-host-ip" className="block text-xs font-semibold text-slate-200">
-              IP Host Command Post — Opsional (untuk mode CABIN FDC)
-            </label>
-            <div className="flex items-center gap-2">
-              <div className="flex-1 flex items-center rounded-lg bg-slate-900 border border-slate-700 focus-within:border-emerald-400 px-3 min-h-[42px]">
-                <span className="font-mono text-xs text-emerald-400/80 mr-1 select-none">
-                  {/^wss?:\/\//i.test(draftHost.trim()) ? '' : 'ws://'}
-                </span>
-                <input
-                  id="settings-host-ip"
-                  type="text"
-                  inputMode="url"
-                  spellCheck={false}
-                  value={draftHost}
-                  onChange={(e) => setDraftHost(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      applyManualHost();
-                    }
-                  }}
-                  placeholder="Otomatis / 192.168.43.1:8080"
-                  className="w-full bg-transparent font-mono tabular-nums text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={applyManualHost}
-                className="min-h-[42px] px-4 rounded-lg bg-slate-800 hover:bg-emerald-600/30 border border-slate-600 hover:border-emerald-400 font-display font-bold uppercase tracking-[0.06em] text-xs text-slate-100 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
-              >
-                OK
-              </button>
-            </div>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              Target aktif:{' '}
-              <span className="font-mono text-emerald-300">
-                {discoveredHost ? `ws://${discoveredHost}` : activeWsUrl}
-              </span>
-              . Mendukung segmen <span className="font-mono text-slate-300">192.168.x.x</span>,{' '}
-              <span className="font-mono text-slate-300">10.x.x.x</span>, dan{' '}
-              <span className="font-mono text-slate-300">172.16–31.x.x</span> secara otomatis (
-              <span className="font-mono text-slate-300">iceServers: []</span>).
-            </p>
           </div>
 
           {/* Video Layout Mode */}
@@ -325,11 +235,21 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
               </span>
             </div>
             <div className="flex items-center justify-between text-slate-300">
+              <span className="text-slate-400">Target Signaling</span>
+              <span className="font-mono text-[11px] text-emerald-300">{activeWsUrl}</span>
+            </div>
+            {peerLocalIp && (
+              <div className="flex items-center justify-between text-slate-300">
+                <span className="text-slate-400">IP Kabin Lawan</span>
+                <span className="font-mono text-[11px] text-emerald-300">{peerLocalIp}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between text-slate-300">
               <span className="text-slate-400">Server WebSocket</span>
               <span
                 className={`font-mono ${wsConnected ? 'text-emerald-400' : 'text-amber-300'}`}
               >
-                {wsConnected ? 'TERHUBUNG' : 'MENCARI (2s)'}
+                {wsConnected ? 'TERHUBUNG' : 'MENYAMBUNGKAN'}
               </span>
             </div>
             <div className="flex items-center justify-between text-slate-300">
@@ -358,7 +278,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
             )}
           </div>
 
-          {/* Optional Reference Script for LAN WebSocket Relay */}
+          {/* Optional Reference Script for Desktop LAN WebSocket Relay */}
           <div className="border-t border-slate-800 pt-4 space-y-2">
             <button
               type="button"

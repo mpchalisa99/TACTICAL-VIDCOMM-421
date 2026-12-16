@@ -8,6 +8,11 @@ export const SUBNET_BATCH_SIZE = 30;
 export const SUBNET_PROBE_TIMEOUT_MS = 600;
 export const PRIORITY_WINDOW_TIMEOUT_MS = 2000;
 
+/** Zero-Touch 1.5-second auto-negotiation probe budget & per-socket timeout */
+export const FAST_SUBNET_BATCH_SIZE = 85;
+export const FAST_SUBNET_PROBE_TIMEOUT_MS = 500;
+export const FAST_SCAN_BUDGET_MS = 1500;
+
 export interface ScanProgress {
   phase: 'priority' | 'subnet';
   subnetPrefix: string | null;
@@ -64,6 +69,55 @@ export function getSubnetPrefix(ip: string): string | null {
   if (!isPrivateLanIpv4(ip)) return null;
   const parts = ip.trim().split('.');
   return `${parts[0]}.${parts[1]}.${parts[2]}.`;
+}
+
+/**
+ * Numerically compares two IPv4 addresses (`a0.a1.a2.a3` vs `b0.b1.b2.b3`).
+ * Returns `1` if `ipA > ipB`, `-1` if `ipA < ipB`, `0` if equal.
+ * Used as the deterministic anti-glare tie-breaker so only the higher IP initiates `createOffer()`.
+ */
+export function compareIpv4(ipA: string, ipB: string): number {
+  const mA = IPV4_RE.exec(ipA.trim());
+  const mB = IPV4_RE.exec(ipB.trim());
+  if (!mA || !mB) {
+    return ipA.localeCompare(ipB);
+  }
+  for (let i = 1; i <= 4; i++) {
+    const numA = Number(mA[i]);
+    const numB = Number(mB[i]);
+    if (numA > numB) return 1;
+    if (numA < numB) return -1;
+  }
+  return 0;
+}
+
+/**
+ * Deterministic Anti-Glare WebRTC Offerer Rule:
+ * Compares both peers' local LAN IPv4 addresses numerically (`compareIpv4`).
+ * Only the device with the higher IP initiates `createOffer()`; the lower IP waits
+ * and replies with `createAnswer()`. Falls back to `peerId` comparison if an IP is absent/equal.
+ */
+export function shouldInitiateOffer(
+  myLocalIp: string | null | undefined,
+  peerLocalIp: string | null | undefined,
+  myPeerId: string,
+  peerPeerId: string | null | undefined
+): boolean {
+  const cleanMyIp = myLocalIp?.trim() || '';
+  const cleanPeerIp = peerLocalIp?.trim() || '';
+
+  if (cleanMyIp && cleanPeerIp && isPrivateLanIpv4(cleanMyIp) && isPrivateLanIpv4(cleanPeerIp)) {
+    const cmp = compareIpv4(cleanMyIp, cleanPeerIp);
+    if (cmp !== 0) {
+      return cmp > 0;
+    }
+  }
+
+  const cleanPeerId = peerPeerId?.trim() || '';
+  if (cleanPeerId && myPeerId !== cleanPeerId) {
+    return myPeerId > cleanPeerId;
+  }
+  return false;
 }
 
 /**
@@ -482,4 +536,130 @@ export async function scanForLanHost({
   });
 
   return null;
+}
+
+/**
+ * Builds the prioritized list of all 253 peer `/24` addresses (`<prefix>1..254`, excluding self),
+ * placing common gateway/hotspot host offsets (`.1`, `.10`, `.98`, `.100`) at the very front of Batch 1.
+ */
+export function buildFastSubnetScanList(
+  localIp: string,
+  port = DEFAULT_SIGNALING_PORT
+): string[] {
+  const prefix = getSubnetPrefix(localIp);
+  if (!prefix) return [];
+
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  const selfAddr = `${localIp.trim()}:${port}`;
+
+  const pushIp = (ip: string) => {
+    const addr = `${ip}:${port}`;
+    if (addr === selfAddr || seen.has(addr)) return;
+    seen.add(addr);
+    targets.push(addr);
+  };
+
+  for (const offset of [1, 10, 98, 100]) {
+    pushIp(`${prefix}${offset}`);
+  }
+  for (let hostOctet = 1; hostOctet <= 254; hostOctet++) {
+    pushIp(`${prefix}${hostOctet}`);
+  }
+
+  return targets;
+}
+
+export interface FastSubnetScanOptions {
+  localIp: string;
+  port?: number;
+  signal: AbortSignal;
+  totalBudgetMs?: number;
+  probeTimeoutMs?: number;
+  batchSize?: number;
+  onProgress?: (progress: ScanProgress) => void;
+}
+
+/**
+ * Zero-Touch Step A (≤ 1.5s):
+ * Parallel sweeps `<prefix>1..254` on `:8080` with `500ms` per-socket timeout
+ * bounded by a strict `1500ms` overall deadline.
+ * Returns the first peer that responds with `ws.onopen`, or `null` if no peer is listening yet.
+ */
+export async function fastScanActiveSubnet({
+  localIp,
+  port = DEFAULT_SIGNALING_PORT,
+  signal,
+  totalBudgetMs = FAST_SCAN_BUDGET_MS,
+  probeTimeoutMs = FAST_SUBNET_PROBE_TIMEOUT_MS,
+  batchSize = FAST_SUBNET_BATCH_SIZE,
+  onProgress,
+}: FastSubnetScanOptions): Promise<DiscoveredSocket | null> {
+  if (signal.aborted) return null;
+
+  const prefix = getSubnetPrefix(localIp);
+  if (!prefix) return null;
+
+  const targets = buildFastSubnetScanList(localIp, port);
+  if (targets.length === 0) return null;
+
+  const budgetController = new AbortController();
+  const onParentAbort = () => budgetController.abort();
+  signal.addEventListener('abort', onParentAbort, { once: true });
+
+  const deadlineAt = Date.now() + totalBudgetMs;
+  const budgetTimer = window.setTimeout(() => budgetController.abort(), totalBudgetMs);
+
+  let scannedCount = 0;
+
+  try {
+    for (let i = 0; i < targets.length; i += batchSize) {
+      if (signal.aborted || budgetController.signal.aborted) return null;
+
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 40) return null;
+
+      const batch = targets.slice(i, i + batchSize);
+      const effectiveTimeout = Math.max(80, Math.min(probeTimeoutMs, remainingMs));
+
+      onProgress?.({
+        phase: 'subnet',
+        subnetPrefix: prefix,
+        scanned: scannedCount,
+        total: targets.length,
+      });
+
+      const hit = await probeBatchForFirstOpen(
+        batch,
+        effectiveTimeout,
+        budgetController.signal
+      );
+
+      if (hit) {
+        if (signal.aborted) {
+          try {
+            hit.ws.close();
+          } catch {
+            // ignore
+          }
+          return null;
+        }
+        return hit;
+      }
+
+      scannedCount = Math.min(targets.length, scannedCount + batch.length);
+    }
+
+    onProgress?.({
+      phase: 'subnet',
+      subnetPrefix: prefix,
+      scanned: targets.length,
+      total: targets.length,
+    });
+
+    return null;
+  } finally {
+    window.clearTimeout(budgetTimer);
+    signal.removeEventListener('abort', onParentAbort);
+  }
 }

@@ -15,11 +15,10 @@ import {
   Volume2,
 } from 'lucide-react';
 import type {
-  CabinRole,
+  AutoRole,
   FacingMode,
   LinkStats,
   LinkStatus,
-  RefreshConnectionOptions,
   ScanProgress,
   VideoLayoutMode,
 } from '../hooks/useTacticalVidcomm';
@@ -78,7 +77,6 @@ const MediaVideo: React.FC<MediaVideoProps> = ({
       return;
     }
 
-    // Remote video: register directly & trigger immediate play with muted autoplay fallback
     if (onRegisterRemoteVideo) {
       onRegisterRemoteVideo(el);
     } else if (el.srcObject !== stream) {
@@ -110,17 +108,16 @@ const MediaVideo: React.FC<MediaVideoProps> = ({
 };
 
 interface VideoStageProps {
-  role: CabinRole;
-  onRoleChange: (role: CabinRole) => void;
-  hostAddress: string;
-  hostDisplay: string;
+  autoRole: AutoRole;
   activeWsUrl: string;
   localIp: string | null;
+  peerLocalIp: string | null;
   isDetectingIp: boolean;
   isScanningSubnet: boolean;
   scanProgress: ScanProgress | null;
   isRefreshing: boolean;
   discoveredHost: string | null;
+  isNetworkOffline: boolean;
   layoutMode: VideoLayoutMode;
   onLayoutModeChange: (mode: VideoLayoutMode) => void;
   linkStatus: LinkStatus;
@@ -140,7 +137,7 @@ interface VideoStageProps {
   isSwapped: boolean;
   onToggleSwap: () => void;
   onRetryLocalMedia: () => Promise<void>;
-  onRefreshConnection: (options?: RefreshConnectionOptions) => Promise<void>;
+  onRefreshConnection: () => Promise<void>;
   onOpenSettings: () => void;
   onRequestExit: () => void;
   wakeLockActive: boolean;
@@ -151,17 +148,16 @@ interface VideoStageProps {
 }
 
 export const VideoStage: React.FC<VideoStageProps> = ({
-  role,
-  onRoleChange,
-  hostAddress,
-  hostDisplay,
+  autoRole,
   activeWsUrl,
   localIp,
+  peerLocalIp,
   isDetectingIp,
   isScanningSubnet,
   scanProgress,
   isRefreshing,
   discoveredHost,
+  isNetworkOffline,
   layoutMode,
   onLayoutModeChange,
   linkStatus,
@@ -272,21 +268,16 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     [toggleDocumentFullscreen]
   );
 
-  const hostIpOnly = (discoveredHost || hostDisplay).split(':')[0] || 'LAN';
-  const remoteCallsign =
-    role === 'host'
-      ? 'CABIN FDC (LAN)'
-      : discoveredHost || hostAddress
-        ? `COMMAND POST (${hostIpOnly})`
-        : 'COMMAND POST (AUTO-SCAN)';
+  const peerHostOnly = peerLocalIp || (discoveredHost && autoRole === 'client' ? discoveredHost.split(':')[0] : null);
+  const remoteCallsign = peerHostOnly
+    ? `KABIN LAWAN (${peerHostOnly})`
+    : autoRole === 'host'
+      ? 'KABIN LAWAN (LAN P2P)'
+      : 'KABIN LAWAN (AUTO)';
   const localCallsign =
-    role === 'host' ? 'COMMAND POST (LOKAL)' : 'CABIN FDC (LOKAL)';
-  const localFullCallsign =
-    role === 'host'
-      ? `COMMAND POST (${localIp || 'HOST'})`
-      : `CABIN FDC (${localIp || 'CLIENT'})`;
+    autoRole === 'host' ? 'POS LOKAL (HOST)' : autoRole === 'client' ? 'POS LOKAL (CLIENT)' : 'POS LOKAL';
+  const localFullCallsign = localIp ? `POS LOKAL (${localIp})` : localCallsign;
 
-  // Keep <video> mounted whenever a live track exists so onLoadedMetadata / onPlaying fire immediately
   const hasLiveLocalTrack = Boolean(
     localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live') && !isCamOff
   );
@@ -408,32 +399,29 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       </div>
     ) : null;
 
+  const autoRoleLabel =
+    autoRole === 'host' ? 'AUTO HOST' : autoRole === 'client' ? 'AUTO CLIENT' : 'AUTO SCAN';
+
   const renderCornerTools = () => (
     <div className="flex items-center gap-1 mt-1.5 pointer-events-auto">
-      {/* Compact quick station role switch in corner */}
-      <button
-        type="button"
-        onClick={() => onRoleChange(role === 'host' ? 'client' : 'host')}
-        title={
-          role === 'host'
-            ? 'Aktif: COMMAND POST (HOST). Klik untuk ubah ke CABIN FDC (CLIENT)'
-            : 'Aktif: CABIN FDC (CLIENT). Klik untuk ubah ke COMMAND POST (HOST)'
-        }
-        aria-label="Ubah cepat posisi pos Command Post atau Cabin FDC"
-        className={`h-7 sm:h-8 px-2 rounded bg-slate-950/85 border font-mono text-[10px] font-semibold uppercase tracking-wide flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
-          role === 'host'
-            ? 'border-emerald-400/60 text-emerald-200 hover:border-emerald-300'
-            : 'border-amber-400/60 text-amber-200 hover:border-amber-300'
+      {/* Passive Zero-Touch Role Indicator */}
+      <span
+        className={`h-7 sm:h-8 px-2 rounded bg-slate-950/85 border font-mono text-[9.5px] font-semibold uppercase tracking-wide flex items-center whitespace-nowrap select-none ${
+          autoRole === 'host'
+            ? 'border-emerald-400/55 text-emerald-200'
+            : autoRole === 'client'
+              ? 'border-sky-400/55 text-sky-200'
+              : 'border-amber-400/55 text-amber-200'
         }`}
       >
-        <span>{role === 'host' ? 'HOST' : 'CLIENT'}</span>
-      </button>
+        {autoRoleLabel}
+      </span>
 
       <button
         type="button"
-        onClick={() => void onRefreshConnection({ clearSavedIp: role === 'client' })}
-        title="Refresh Koneksi & Pindai Ulang Jaringan LAN"
-        aria-label="Refresh koneksi jaringan lokal"
+        onClick={() => void onRefreshConnection()}
+        title="Pindai Ulang Jaringan Wi-Fi Otomatis"
+        aria-label="Pindai ulang jaringan Wi-Fi otomatis"
         className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-slate-950/80 border border-emerald-500/40 hover:border-emerald-300 text-emerald-300 hover:text-emerald-200 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
       >
         <RefreshCw
@@ -462,8 +450,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       <button
         type="button"
         onClick={onOpenSettings}
-        title="Pengaturan Posisi Pos & IP Host LAN"
-        aria-label="Buka pengaturan posisi pos dan IP host"
+        title="Diagnostik Jaringan Otomatis & Tampilan"
+        aria-label="Buka diagnostik jaringan dan tampilan"
         className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-slate-950/80 border border-emerald-500/40 hover:border-emerald-300 text-slate-200 hover:text-emerald-200 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
       >
         <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -529,9 +517,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const mainShowsLocal = isSwapped;
 
   const standbyProps = {
-    role,
-    onRoleChange,
-    hostAddress,
+    autoRole,
     activeWsUrl,
     linkStatus,
     wsConnected,
@@ -541,14 +527,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     scanProgress,
     isRefreshing,
     discoveredHost,
-    onRefreshConnection,
+    isNetworkOffline,
   };
 
-  const pipHeaderLabel = mainShowsLocal
-    ? role === 'host'
-      ? 'CABIN FDC (LAWAN)'
-      : 'COMMAND POST (LAWAN)'
-    : localCallsign;
+  const pipHeaderLabel = mainShowsLocal ? 'KABIN LAWAN' : localCallsign;
 
   return (
     <main className="flex-1 min-h-0 w-full h-full p-0 m-0 bg-black flex flex-col overflow-hidden">
@@ -593,7 +575,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             {/* Local Cabin Pane (strictly muted) */}
             <section className="relative h-full w-full overflow-hidden bg-black">
               {renderLocalFeed(false)}
-              {/* Bottom-left local label so top-right FPS/LATENCY never collides on narrow panes */}
               <div className="pointer-events-none absolute bottom-2 left-4 z-20 inline-flex items-center gap-1.5 rounded bg-slate-950/80 border border-emerald-500/35 px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-[11px] sm:text-xs text-amber-200">
                 <span>{localCallsign}</span>
                 {isMicMuted && <MicOff className="w-3 h-3 text-rose-400 shrink-0" />}
@@ -627,14 +608,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent z-10"
             />
 
-            {/* Top-Left Feed Label (clamped so it never crosses top-right telemetry) */}
+            {/* Top-Left Feed Label */}
             <div className="pointer-events-none absolute top-2.5 left-3 sm:top-3 sm:left-4 max-w-[44%] sm:max-w-[52%] z-20">
               <div className="font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)] truncate">
                 {mainShowsLocal ? localFullCallsign : remoteCallsign}
               </div>
             </div>
 
-            {/* Top-Right Compact FPS / LATENCY (top-3 right-4) + Corner Tools */}
+            {/* Top-Right Compact FPS / LATENCY + Corner Tools */}
             <div className="pointer-events-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 flex flex-col items-end">
               {hasRemoteVideo && (
                 <div className="rounded bg-slate-950/75 border border-emerald-500/30 px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-emerald-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] whitespace-nowrap">
@@ -644,12 +625,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               {renderCornerTools()}
             </div>
 
-            {/* Bottom-Left Tiny WakeLock Micro-Badge (freed vertical space from bottom dock) */}
             {renderWakeLockMicroBadge()}
-
             {renderAudioUnlockBanner()}
 
-            {/* Bottom-Right Picture-in-Picture (PiP) — Label neatly INSIDE the PiP header bar */}
+            {/* Bottom-Right Picture-in-Picture (PiP) */}
             <div className="absolute bottom-2 right-2.5 sm:bottom-3 sm:right-3 z-20">
               <div
                 role="button"
@@ -669,7 +648,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 title="Klik untuk menukar layar penuh"
                 className="group w-28 sm:w-44 md:w-48 overflow-hidden rounded border-2 border-emerald-400/80 bg-black shadow-[0_8px_24px_rgba(0,0,0,0.92)] cursor-pointer transition-transform duration-150 hover:border-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 flex flex-col"
               >
-                {/* Internal PiP Header Bar (prevents COMMAND POST (LOKAL) from colliding with top-right FPS/LATENCY) */}
                 <div className="pointer-events-none shrink-0 bg-slate-950/95 border-b border-emerald-500/40 px-1.5 sm:px-2 py-0.5 flex items-center justify-between gap-1">
                   <span className="font-display font-bold uppercase tracking-[0.03em] text-[7.5px] sm:text-[9.5px] leading-none text-emerald-100 truncate">
                     {pipHeaderLabel}
@@ -682,7 +660,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                   </span>
                 </div>
 
-                {/* Responsive PiP Video Viewport (w-28 h-20 on phones, w-44 h-28 on tablets) */}
                 <div className="relative w-full h-20 sm:h-28 [@media(max-height:460px)]:h-14 bg-black overflow-hidden">
                   {mainShowsLocal ? (
                     hasRemoteVideo ? (

@@ -43,7 +43,7 @@ jobs:
 
       - name: Setup & Sync Capacitor Android
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/network@7
 
           # Export capacitor.config.ts to JSON temporarily so Capacitor CLI works cleanly regardless of TypeScript version
           if [ -f capacitor.config.ts ]; then
