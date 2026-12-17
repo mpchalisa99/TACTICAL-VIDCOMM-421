@@ -14,11 +14,19 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import type { AutoRole, LinkStatus, VideoLayoutMode } from '../hooks/useTacticalVidcomm';
+import type {
+  AutoRole,
+  LinkStatus,
+  RoleControlMode,
+  VideoLayoutMode,
+} from '../hooks/useTacticalVidcomm';
+import { ManualRoleControlPanel } from './ManualRoleControlPanel';
 
 interface NetworkSettingsModalProps {
   open: boolean;
   onClose: () => void;
+  roleMode: RoleControlMode;
+  manualHostIp: string;
   autoRole: AutoRole;
   activeWsUrl: string;
   localIp: string | null;
@@ -35,6 +43,10 @@ interface NetworkSettingsModalProps {
   localCandidates: string[];
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
+  onForceHost: () => void;
+  onForceClient: (optionalIp?: string) => void;
+  onConnectManualHost: (rawIpInput: string) => boolean;
+  onResetToAuto: () => void;
   onRefreshConnection: () => Promise<void>;
   onDisconnectCall: () => void;
   onRequestExit: () => void;
@@ -67,6 +79,8 @@ wss.on('connection', (ws) => {
 export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
   open,
   onClose,
+  roleMode,
+  manualHostIp,
   autoRole,
   activeWsUrl,
   localIp,
@@ -83,6 +97,10 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
   localCandidates,
   wakeLockActive,
   wakeLockSupported,
+  onForceHost,
+  onForceClient,
+  onConnectManualHost,
+  onResetToAuto,
   onRefreshConnection,
   onDisconnectCall,
   onRequestExit,
@@ -94,12 +112,16 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
 
   const isBusy = isRefreshing || isScanningSubnet;
 
-  const autoRoleText =
-    autoRole === 'host'
-      ? 'AUTO-HOST (Server Lokal :8080)'
-      : autoRole === 'client'
-        ? `AUTO-CLIENT (${discoveredHost || 'LAN'})`
-        : 'MEMINDAI SUBNET (1,5s)...';
+  const roleStatusText =
+    roleMode === 'host'
+      ? 'COMMAND POST (HOST MANUAL • :8080)'
+      : roleMode === 'client'
+        ? `CABIN FDC (CLIENT MANUAL • ${discoveredHost || manualHostIp || 'menunggu IP'})`
+        : autoRole === 'host'
+          ? 'AUTO-HOST (Server Lokal :8080)'
+          : autoRole === 'client'
+            ? `AUTO-CLIENT (${discoveredHost || 'LAN'})`
+            : 'MEMINDAI SUBNET (1,5s)...';
 
   const handleCopySnippet = async () => {
     try {
@@ -131,7 +153,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
               id="settings-modal-title"
               className="font-display font-bold uppercase tracking-[0.06em] text-sm sm:text-base text-slate-100"
             >
-              Diagnostik Zero-Touch &amp; Tampilan
+              Diagnostik &amp; Pemaksaan Peran LAN
             </h2>
           </div>
           <button
@@ -146,7 +168,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5 space-y-5">
-          {/* Read-only Zero-Touch Network Card */}
+          {/* Device IP & Refresh Readout */}
           <div className="rounded-lg bg-slate-900/90 border border-emerald-500/35 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-slate-300">
@@ -169,30 +191,39 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-slate-300">
                 <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-                <span>PERAN OTOMATIS</span>
+                <span>STATUS PERAN</span>
               </span>
               <span className="font-mono text-[11px] font-semibold text-emerald-200 text-right">
-                {autoRoleText}
+                {roleStatusText}
               </span>
             </div>
-
-            <p className="text-[11px] text-slate-400 leading-relaxed pt-1 border-t border-slate-800/80">
-              Mode <span className="text-emerald-300 font-medium">Zero-Touch Auto-Connect</span>{' '}
-              memilih HOST atau CLIENT secara otomatis saat Wi-Fi tersambung (tie-breaker IP
-              tertinggi, pemulihan putus otomatis 1 detik).
-            </p>
 
             <button
               type="button"
               onClick={() => void onRefreshConnection()}
               disabled={isRefreshing}
-              className="w-full min-h-[42px] px-4 rounded-lg bg-emerald-600/25 hover:bg-emerald-500/35 disabled:opacity-80 border border-emerald-400/75 text-emerald-100 font-display font-bold uppercase tracking-[0.07em] text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full min-h-[40px] px-4 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-80 border border-slate-600 text-emerald-100 font-display font-bold uppercase tracking-[0.07em] text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <RefreshCw
                 className={`w-4 h-4 text-emerald-300 ${isBusy ? 'animate-spin' : ''}`}
               />
-              <span>{isBusy ? 'MEMINDAI JARINGAN LOKAL...' : 'PINDAI ULANG OTOMATIS'}</span>
+              <span>{isBusy ? 'MENYAMBUNGKAN ULANG...' : 'REFRESH KONEKSI'}</span>
             </button>
+          </div>
+
+          {/* Forced HOST / CLIENT + Direct IP Command Post Input */}
+          <div className="border-t border-slate-800 pt-4">
+            <ManualRoleControlPanel
+              roleMode={roleMode}
+              manualHostIp={manualHostIp}
+              localIp={localIp}
+              wsConnected={wsConnected}
+              discoveredHost={discoveredHost}
+              onForceHost={onForceHost}
+              onForceClient={onForceClient}
+              onConnectManualHost={onConnectManualHost}
+              onResetToAuto={onResetToAuto}
+            />
           </div>
 
           {/* Video Layout Mode */}

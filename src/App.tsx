@@ -170,12 +170,18 @@ export default function App() {
         {/* 1. Slim Tactical Top Header Bar + Single Merged Status/Clock Strip */}
         <TacticalHeader
           linkStatus={vidcomm.linkStatus}
-          isScanning={vidcomm.isRefreshing || vidcomm.isScanningSubnet || vidcomm.autoRole === 'scanning'}
+          isScanning={
+            vidcomm.isRefreshing ||
+            (vidcomm.roleMode === 'auto' &&
+              (vidcomm.isScanningSubnet || vidcomm.autoRole === 'scanning'))
+          }
           wibTime={device.wibTime}
         />
 
         {/* 2. 100% Edge-to-Edge Video Stage + WakeLock Micro-Badge + Exit APK + PiP */}
         <VideoStage
+          roleMode={vidcomm.roleMode}
+          manualHostIp={vidcomm.manualHostIp}
           autoRole={vidcomm.autoRole}
           activeWsUrl={vidcomm.activeWsUrl}
           localIp={vidcomm.localIp}
@@ -205,6 +211,10 @@ export default function App() {
           isSwapped={vidcomm.isSwapped}
           onToggleSwap={vidcomm.toggleSwap}
           onRetryLocalMedia={vidcomm.retryLocalMedia}
+          onForceHost={vidcomm.forceCommandPostHost}
+          onForceClient={vidcomm.forceCabinFdcClient}
+          onConnectManualHost={vidcomm.connectToManualHost}
+          onResetToAuto={vidcomm.resetToAutoMode}
           onRefreshConnection={vidcomm.refreshConnection}
           onOpenSettings={() => setSettingsOpen(true)}
           onRequestExit={() => {
@@ -229,10 +239,12 @@ export default function App() {
         />
       </RuggedTabletFrame>
 
-      {/* Zero-Touch Network Diagnostics & Display Settings Modal */}
+      {/* Diagnostics & Forced Manual Role Modal */}
       <NetworkSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        roleMode={vidcomm.roleMode}
+        manualHostIp={vidcomm.manualHostIp}
         autoRole={vidcomm.autoRole}
         activeWsUrl={vidcomm.activeWsUrl}
         localIp={vidcomm.localIp}
@@ -249,6 +261,10 @@ export default function App() {
         localCandidates={vidcomm.localCandidates}
         wakeLockActive={vidcomm.wakeLockActive}
         wakeLockSupported={vidcomm.wakeLockSupported}
+        onForceHost={vidcomm.forceCommandPostHost}
+        onForceClient={vidcomm.forceCabinFdcClient}
+        onConnectManualHost={vidcomm.connectToManualHost}
+        onResetToAuto={vidcomm.resetToAutoMode}
         onRefreshConnection={vidcomm.refreshConnection}
         onDisconnectCall={vidcomm.disconnectCall}
         onRequestExit={() => {

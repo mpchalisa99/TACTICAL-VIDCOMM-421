@@ -19,6 +19,7 @@ import type {
   FacingMode,
   LinkStats,
   LinkStatus,
+  RoleControlMode,
   ScanProgress,
   VideoLayoutMode,
 } from '../hooks/useTacticalVidcomm';
@@ -108,6 +109,8 @@ const MediaVideo: React.FC<MediaVideoProps> = ({
 };
 
 interface VideoStageProps {
+  roleMode: RoleControlMode;
+  manualHostIp: string;
   autoRole: AutoRole;
   activeWsUrl: string;
   localIp: string | null;
@@ -137,6 +140,10 @@ interface VideoStageProps {
   isSwapped: boolean;
   onToggleSwap: () => void;
   onRetryLocalMedia: () => Promise<void>;
+  onForceHost: () => void;
+  onForceClient: (optionalIp?: string) => void;
+  onConnectManualHost: (rawIpInput: string) => boolean;
+  onResetToAuto: () => void;
   onRefreshConnection: () => Promise<void>;
   onOpenSettings: () => void;
   onRequestExit: () => void;
@@ -148,6 +155,8 @@ interface VideoStageProps {
 }
 
 export const VideoStage: React.FC<VideoStageProps> = ({
+  roleMode,
+  manualHostIp,
   autoRole,
   activeWsUrl,
   localIp,
@@ -177,6 +186,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   isSwapped,
   onToggleSwap,
   onRetryLocalMedia,
+  onForceHost,
+  onForceClient,
+  onConnectManualHost,
+  onResetToAuto,
   onRefreshConnection,
   onOpenSettings,
   onRequestExit,
@@ -268,15 +281,27 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     [toggleDocumentFullscreen]
   );
 
-  const peerHostOnly = peerLocalIp || (discoveredHost && autoRole === 'client' ? discoveredHost.split(':')[0] : null);
+  const peerHostOnly =
+    peerLocalIp ||
+    (discoveredHost && (roleMode === 'client' || autoRole === 'client')
+      ? discoveredHost.split(':')[0]
+      : null);
   const remoteCallsign = peerHostOnly
     ? `KABIN LAWAN (${peerHostOnly})`
-    : autoRole === 'host'
-      ? 'KABIN LAWAN (LAN P2P)'
-      : 'KABIN LAWAN (AUTO)';
+    : roleMode === 'host' || autoRole === 'host'
+      ? 'CABIN FDC (LAN P2P)'
+      : 'COMMAND POST (LAN)';
   const localCallsign =
-    autoRole === 'host' ? 'POS LOKAL (HOST)' : autoRole === 'client' ? 'POS LOKAL (CLIENT)' : 'POS LOKAL';
-  const localFullCallsign = localIp ? `POS LOKAL (${localIp})` : localCallsign;
+    roleMode === 'host'
+      ? 'HOST MANUAL'
+      : roleMode === 'client'
+        ? 'CLIENT MANUAL'
+        : autoRole === 'host'
+          ? 'POS LOKAL (HOST)'
+          : autoRole === 'client'
+            ? 'POS LOKAL (CLIENT)'
+            : 'POS LOKAL';
+  const localFullCallsign = localIp ? `${localCallsign} (${localIp})` : localCallsign;
 
   const hasLiveLocalTrack = Boolean(
     localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live') && !isCamOff
@@ -399,29 +424,42 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       </div>
     ) : null;
 
-  const autoRoleLabel =
-    autoRole === 'host' ? 'AUTO HOST' : autoRole === 'client' ? 'AUTO CLIENT' : 'AUTO SCAN';
+  const roleBadgeLabel =
+    roleMode === 'host'
+      ? 'HOST MANUAL'
+      : roleMode === 'client'
+        ? 'CLIENT MANUAL'
+        : autoRole === 'host'
+          ? 'AUTO HOST'
+          : autoRole === 'client'
+            ? 'AUTO CLIENT'
+            : 'AUTO SCAN';
 
   const renderCornerTools = () => (
     <div className="flex items-center gap-1 mt-1.5 pointer-events-auto">
-      {/* Passive Zero-Touch Role Indicator */}
-      <span
-        className={`h-7 sm:h-8 px-2 rounded bg-slate-950/85 border font-mono text-[9.5px] font-semibold uppercase tracking-wide flex items-center whitespace-nowrap select-none ${
-          autoRole === 'host'
-            ? 'border-emerald-400/55 text-emerald-200'
-            : autoRole === 'client'
-              ? 'border-sky-400/55 text-sky-200'
-              : 'border-amber-400/55 text-amber-200'
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        title="Buka Diagnostik & Pilih Peran Manual (HOST / CLIENT)"
+        aria-label="Buka diagnostik dan pilihan peran manual"
+        className={`h-7 sm:h-8 px-2 rounded bg-slate-950/85 border font-mono text-[9.5px] font-semibold uppercase tracking-wide flex items-center whitespace-nowrap cursor-pointer transition-colors ${
+          roleMode === 'host' || autoRole === 'host'
+            ? 'border-emerald-400/55 text-emerald-200 hover:border-emerald-300'
+            : roleMode === 'client'
+              ? 'border-amber-400/65 text-amber-200 hover:border-amber-300'
+              : autoRole === 'client'
+                ? 'border-sky-400/55 text-sky-200 hover:border-sky-300'
+                : 'border-amber-400/55 text-amber-200 hover:border-amber-300'
         }`}
       >
-        {autoRoleLabel}
-      </span>
+        {roleBadgeLabel}
+      </button>
 
       <button
         type="button"
         onClick={() => void onRefreshConnection()}
-        title="Pindai Ulang Jaringan Wi-Fi Otomatis"
-        aria-label="Pindai ulang jaringan Wi-Fi otomatis"
+        title="Refresh Koneksi"
+        aria-label="Refresh koneksi jaringan lokal"
         className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-slate-950/80 border border-emerald-500/40 hover:border-emerald-300 text-emerald-300 hover:text-emerald-200 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
       >
         <RefreshCw
@@ -450,8 +488,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       <button
         type="button"
         onClick={onOpenSettings}
-        title="Diagnostik Jaringan Otomatis & Tampilan"
-        aria-label="Buka diagnostik jaringan dan tampilan"
+        title="Diagnostik & Pemaksaan Peran HOST / CLIENT"
+        aria-label="Buka menu diagnostik dan pengaturan"
         className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-slate-950/80 border border-emerald-500/40 hover:border-emerald-300 text-slate-200 hover:text-emerald-200 flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
       >
         <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -477,7 +515,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         </button>
       )}
 
-      {/* Tombol Exit APK */}
       <button
         type="button"
         onClick={onRequestExit}
@@ -517,6 +554,8 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const mainShowsLocal = isSwapped;
 
   const standbyProps = {
+    roleMode,
+    manualHostIp,
     autoRole,
     activeWsUrl,
     linkStatus,
@@ -528,13 +567,16 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     isRefreshing,
     discoveredHost,
     isNetworkOffline,
+    onForceHost,
+    onForceClient,
+    onConnectManualHost,
+    onResetToAuto,
   };
 
   const pipHeaderLabel = mainShowsLocal ? 'KABIN LAWAN' : localCallsign;
 
   return (
     <main className="flex-1 min-h-0 w-full h-full p-0 m-0 bg-black flex flex-col overflow-hidden">
-      {/* 100% Edge-to-Edge Video Stage (double-tap toggles fullscreen) */}
       <div
         onDoubleClick={handleStageDoubleClick}
         onPointerUp={handleStagePointerUp}
@@ -554,7 +596,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
         {layoutMode === 'split' ? (
           <div className="relative h-full w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-emerald-500/35">
-            {/* Remote Cabin Pane */}
             <section className="relative h-full w-full overflow-hidden bg-black">
               {hasRemoteVideo ? (
                 <MediaVideo
@@ -572,7 +613,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               {renderAudioUnlockBanner()}
             </section>
 
-            {/* Local Cabin Pane (strictly muted) */}
             <section className="relative h-full w-full overflow-hidden bg-black">
               {renderLocalFeed(false)}
               <div className="pointer-events-none absolute bottom-2 left-4 z-20 inline-flex items-center gap-1.5 rounded bg-slate-950/80 border border-emerald-500/35 px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-[11px] sm:text-xs text-amber-200">
@@ -588,7 +628,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             </section>
           </div>
         ) : (
-          /* Default Fullscreen Remote Video + Self-Contained Bottom-Right PiP */
           <div className="relative h-full w-full overflow-hidden bg-black">
             {mainShowsLocal ? (
               renderLocalFeed(false)
@@ -602,20 +641,17 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               <StandbyOverlay {...standbyProps} />
             )}
 
-            {/* Top Subtle Scrim for Label Legibility */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent z-10"
             />
 
-            {/* Top-Left Feed Label */}
             <div className="pointer-events-none absolute top-2.5 left-3 sm:top-3 sm:left-4 max-w-[44%] sm:max-w-[52%] z-20">
               <div className="font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)] truncate">
                 {mainShowsLocal ? localFullCallsign : remoteCallsign}
               </div>
             </div>
 
-            {/* Top-Right Compact FPS / LATENCY + Corner Tools */}
             <div className="pointer-events-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 flex flex-col items-end">
               {hasRemoteVideo && (
                 <div className="rounded bg-slate-950/75 border border-emerald-500/30 px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-emerald-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] whitespace-nowrap">
@@ -628,7 +664,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             {renderWakeLockMicroBadge()}
             {renderAudioUnlockBanner()}
 
-            {/* Bottom-Right Picture-in-Picture (PiP) */}
             <div className="absolute bottom-2 right-2.5 sm:bottom-3 sm:right-3 z-20">
               <div
                 role="button"

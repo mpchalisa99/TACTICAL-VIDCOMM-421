@@ -1,8 +1,16 @@
 import React from 'react';
 import { Network, Wifi, WifiOff } from 'lucide-react';
-import type { AutoRole, LinkStatus, ScanProgress } from '../hooks/useTacticalVidcomm';
+import type {
+  AutoRole,
+  LinkStatus,
+  RoleControlMode,
+  ScanProgress,
+} from '../hooks/useTacticalVidcomm';
+import { ManualRoleControlPanel } from './ManualRoleControlPanel';
 
 interface StandbyOverlayProps {
+  roleMode: RoleControlMode;
+  manualHostIp: string;
   autoRole: AutoRole;
   activeWsUrl: string;
   linkStatus: LinkStatus;
@@ -14,6 +22,10 @@ interface StandbyOverlayProps {
   isRefreshing: boolean;
   discoveredHost: string | null;
   isNetworkOffline: boolean;
+  onForceHost: () => void;
+  onForceClient: (optionalIp?: string) => void;
+  onConnectManualHost: (rawIpInput: string) => boolean;
+  onResetToAuto: () => void;
   compact?: boolean;
 }
 
@@ -31,10 +43,12 @@ export const TacticalCornerFrame: React.FC = () => (
 );
 
 /**
- * Zero-Touch Standby Card shown ONLY while waiting for the peer device on LAN.
- * Automatically negotiates Host vs Client role when Wi-Fi connects — zero manual toggles or IP inputs.
+ * Standby Card shown ONLY while waiting for the peer cabin on LAN.
+ * Supports Zero-Touch Auto-Connect AND immediate Forced HOST / Forced CLIENT + Direct IP override.
  */
 export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
+  roleMode,
+  manualHostIp,
   autoRole,
   activeWsUrl,
   linkStatus,
@@ -46,11 +60,15 @@ export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
   isRefreshing,
   discoveredHost,
   isNetworkOffline,
+  onForceHost,
+  onForceClient,
+  onConnectManualHost,
+  onResetToAuto,
   compact = false,
 }) => {
   const isNegotiating = linkStatus === 'negotiating';
   const isActivelyScanning =
-    autoRole === 'scanning' || isRefreshing || isScanningSubnet;
+    roleMode === 'auto' && (autoRole === 'scanning' || isRefreshing || isScanningSubnet);
 
   const localIpText = localIp
     ? localIp
@@ -79,11 +97,15 @@ export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
   })();
 
   const modeTitle =
-    autoRole === 'host'
-      ? 'AUTO-HOST SIAGA'
-      : autoRole === 'client'
-        ? 'AUTO-CLIENT AKTIF'
-        : 'ZERO-TOUCH AUTO-SCAN';
+    roleMode === 'host'
+      ? 'COMMAND POST (HOST MANUAL)'
+      : roleMode === 'client'
+        ? 'CABIN FDC (CLIENT MANUAL)'
+        : autoRole === 'host'
+          ? 'AUTO-HOST SIAGA'
+          : autoRole === 'client'
+            ? 'AUTO-CLIENT AKTIF'
+            : 'ZERO-TOUCH AUTO-SCAN';
 
   const badgeLabel = isNetworkOffline
     ? 'WI-FI TERPUTUS • MENUNGGU JARINGAN'
@@ -92,32 +114,42 @@ export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
       : isNegotiating
         ? 'MENGHUBUNGKAN P2P...'
         : wsConnected
-          ? autoRole === 'host'
+          ? roleMode === 'host' || autoRole === 'host'
             ? 'SERVER LOKAL SIAGA (:8080)'
-            : 'PEER LAN DITEMUKAN'
-          : 'MENYIAPKAN SERVER LOKAL...';
+            : 'TERHUBUNG KE HOST LAN'
+          : roleMode === 'client'
+            ? discoveredHost
+              ? `MENYAMBUNG KE ${discoveredHost}...`
+              : 'MENUNGGU IP COMMAND POST'
+            : 'MENYIAPKAN SERVER LOKAL...';
 
   const statusGuidance = isNetworkOffline
     ? 'NYALAKAN WI-FI ATAU HOTSPOT — KONEKSI OTOMATIS MULAI DALAM < 1 DETIK'
-    : isActivelyScanning
-      ? 'MEMINDAI SUBNET WI-FI SECARA PARALEL (1,5 DETIK)...'
-      : isNegotiating
-        ? 'HANDSHAKE OTOMATIS • MEMBUKA VIDEO & SUARA 2 ARAH...'
-        : autoRole === 'host'
-          ? 'MENUNGGU PERANGKAT KEDUA TERHUBUNG DI WI-FI / HOTSPOT YANG SAMA...'
-          : 'TERHUBUNG KE HOST LAN • MENYELARASKAN VIDEO P2P...';
+    : roleMode === 'host'
+      ? 'DIPAKSA HOST • MENUNGGU CABIN FDC MASUK KE PORT :8080...'
+      : roleMode === 'client'
+        ? discoveredHost
+          ? `DIPAKSA CLIENT • MENYAMBUNG LANGSUNG KE ws://${discoveredHost}`
+          : 'MASUKKAN IP COMMAND POST DI BAWAH LALU TEKAN SAMBUNGKAN SEKARANG'
+        : isActivelyScanning
+          ? 'MEMINDAI SUBNET WI-FI SECARA PARALEL (1,5 DETIK)...'
+          : isNegotiating
+            ? 'HANDSHAKE OTOMATIS • MEMBUKA VIDEO & SUARA 2 ARAH...'
+            : autoRole === 'host'
+              ? 'MENUNGGU PERANGKAT KEDUA (ATAU PILIH MODE MANUAL DI BAWAH)'
+              : 'TERHUBUNG KE HOST LAN • MENYELARASKAN VIDEO P2P...';
 
   return (
     <div className="relative h-full w-full flex flex-col items-center justify-center px-2.5 sm:px-4 py-2 tactical-stage-bg overflow-hidden">
       <div
         className={`relative z-20 w-full rounded-xl bg-slate-950/92 border border-emerald-500/35 shadow-[0_18px_46px_rgba(0,0,0,0.85)] text-center my-auto max-h-full overflow-y-auto tactical-scroll ${
           compact
-            ? 'max-w-xs px-3 py-2.5'
-            : 'max-w-[clamp(260px,92vw,420px)] px-4 sm:px-6 py-3.5 sm:py-5 [@media(max-height:520px)]:py-2.5 [@media(max-height:520px)]:px-3.5'
+            ? 'max-w-sm px-3 py-2.5'
+            : 'max-w-[clamp(270px,94vw,460px)] px-3.5 sm:px-5 py-3 sm:py-4 [@media(max-height:540px)]:py-2 [@media(max-height:540px)]:px-3'
         }`}
       >
-        {/* Top Automatic Status Row */}
-        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800/90">
+        {/* Top Status Row */}
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/90">
           <div className="inline-flex items-center gap-2 min-w-0">
             <span
               className={`h-2.5 w-2.5 rounded-full shrink-0 ${
@@ -129,35 +161,37 @@ export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
               }`}
               aria-hidden="true"
             />
-            <span className="font-mono text-[9.5px] sm:text-[10.5px] uppercase tracking-[0.08em] text-amber-300 truncate">
+            <span className="font-mono text-[9.5px] sm:text-[10.5px] uppercase tracking-[0.07em] text-amber-300 truncate">
               {badgeLabel}
             </span>
           </div>
 
-          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-500/40 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-emerald-300 shrink-0">
+          <span
+            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider shrink-0 ${
+              roleMode === 'auto'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+            }`}
+          >
             {isNetworkOffline ? (
               <WifiOff className="w-3 h-3 text-rose-300" aria-hidden="true" />
             ) : (
-              <Wifi className="w-3 h-3 text-emerald-300" aria-hidden="true" />
+              <Wifi className="w-3 h-3" aria-hidden="true" />
             )}
-            <span>AUTO</span>
+            <span>{roleMode === 'auto' ? 'AUTO' : 'MANUAL'}</span>
           </span>
         </div>
 
-        {/* Auto-Negotiated Station Mode */}
-        <p className="mt-2.5 font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-400">
-          KONEKSI WI-FI OTOMATIS
-        </p>
+        {/* Station Mode & Local Device IP */}
         <h2
-          className={`mt-0.5 font-display font-bold uppercase tracking-[0.06em] text-white leading-tight ${
-            compact ? 'text-base' : 'text-xl sm:text-[23px]'
+          className={`mt-2 font-display font-bold uppercase tracking-[0.05em] text-white leading-tight ${
+            compact ? 'text-sm sm:text-base' : 'text-lg sm:text-xl'
           }`}
         >
           {modeTitle}
         </h2>
 
-        {/* Prominent Local Device IP Readout */}
-        <div className="mt-2.5 rounded-lg bg-slate-900/90 border border-emerald-500/30 px-3 py-1.5 flex items-center justify-center gap-2 flex-wrap">
+        <div className="mt-2 rounded-lg bg-slate-900/90 border border-emerald-500/30 px-3 py-1.5 flex items-center justify-center gap-2 flex-wrap">
           <Network className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
           <span className="font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.06em] text-slate-300">
             IP PERANGKAT INI:
@@ -171,14 +205,13 @@ export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
           </span>
         </div>
 
-        {/* Guidance Line */}
-        <p className="mt-2.5 text-[11.5px] sm:text-xs font-medium text-emerald-100/90 leading-snug text-balance">
+        <p className="mt-2 text-[11px] sm:text-xs font-medium text-emerald-100/90 leading-snug text-balance">
           {statusGuidance}
         </p>
 
-        {/* Live 1.5s Subnet Scan Progress Bar */}
+        {/* Live 1.5s Auto-Scan Progress Bar */}
         {isActivelyScanning && !isNetworkOffline && (
-          <div className="mt-2.5 space-y-1 text-left" aria-live="polite">
+          <div className="mt-2 space-y-1 text-left" aria-live="polite">
             <svg
               viewBox="0 0 100 3"
               preserveAspectRatio="none"
@@ -195,15 +228,27 @@ export const StandbyOverlay: React.FC<StandbyOverlayProps> = ({
           </div>
         )}
 
-        {/* Passive Signaling Endpoint Readout */}
+        {/* Forced Manual Role Selection + Direct IP Input */}
+        <div className="mt-2.5 pt-2.5 border-t border-slate-800/90">
+          <ManualRoleControlPanel
+            roleMode={roleMode}
+            manualHostIp={manualHostIp}
+            localIp={localIp}
+            wsConnected={wsConnected}
+            discoveredHost={discoveredHost}
+            onForceHost={onForceHost}
+            onForceClient={onForceClient}
+            onConnectManualHost={onConnectManualHost}
+            onResetToAuto={onResetToAuto}
+            compact={compact}
+          />
+        </div>
+
+        {/* Active Target Signaling Endpoint */}
         {!compact && (
-          <div className="mt-3 pt-2.5 border-t border-slate-800/90 flex items-center justify-between gap-2 text-left font-mono text-[10px]">
-            <span className="uppercase tracking-wider text-slate-400">
-              {autoRole === 'client' && discoveredHost ? 'Host LAN Ditemukan' : 'Signaling Lokal'}
-            </span>
-            <span className="tabular-nums text-emerald-300 truncate">
-              {autoRole === 'client' && discoveredHost ? `ws://${discoveredHost}` : activeWsUrl}
-            </span>
+          <div className="mt-2.5 pt-2 border-t border-slate-800/90 flex items-center justify-between gap-2 text-left font-mono text-[10px]">
+            <span className="uppercase tracking-wider text-slate-400">Target WebSocket</span>
+            <span className="tabular-nums text-emerald-300 truncate">{activeWsUrl}</span>
           </div>
         )}
       </div>

@@ -144,6 +144,25 @@ export function normalizeHostPort(
   return { address: `${cleaned}:${defaultPort}`, host: cleaned, port: defaultPort };
 }
 
+/**
+ * Validates a manually entered Command Post IP/host (e.g. `10.35.123.211` or `10.35.123.211:8080`).
+ * Rejects incomplete prefixes like `10.35.123.` and loopback addresses (`127.0.0.1`, `localhost`).
+ */
+export function isValidManualTargetHost(rawAddress: string): boolean {
+  const norm = normalizeHostPort(rawAddress, DEFAULT_SIGNALING_PORT);
+  if (!norm) return false;
+  const host = norm.host.trim();
+  if (!host || host === '127.0.0.1' || host.toLowerCase() === 'localhost') return false;
+  if (host.endsWith('.')) return false;
+  const m = IPV4_RE.exec(host);
+  if (!m) return false;
+  for (let i = 1; i <= 4; i++) {
+    const octet = Number(m[i]);
+    if (!Number.isInteger(octet) || octet < 0 || octet > 255) return false;
+  }
+  return host !== '0.0.0.0';
+}
+
 function extractIpv4FromCandidateString(candidateStr: string): string | null {
   if (!candidateStr.includes(' typ host')) return null;
   const parts = candidateStr.trim().split(/\s+/);
