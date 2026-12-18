@@ -511,7 +511,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   );
 
   const renderWakeLockMicroBadge = () => (
-    <div className="pointer-events-none absolute bottom-2 left-2.5 sm:bottom-3 sm:left-3 z-20 inline-flex items-center gap-1.5 rounded bg-[#050c1d]/80 border border-sky-500/30 px-1.5 py-0.5 backdrop-blur-xs">
+    <div className="pointer-events-none absolute bottom-2 left-2.5 sm:bottom-3 sm:left-3 z-20 inline-flex items-center gap-1.5 rounded bg-[#050c1d]/90 border border-sky-500/30 px-1.5 py-0.5">
       <span
         className={`h-1.5 w-1.5 rounded-full shrink-0 ${
           wakeLockActive ? 'bg-[#5ee872]' : 'bg-amber-300/90'
@@ -586,7 +586,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 <StandbyOverlay {...standbyProps} compact />
               )}
               {hasRemoteVideo && (
-                <div className="pointer-events-none absolute top-2.5 left-3 max-w-[70%] truncate z-20 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                <div className="pointer-events-none absolute top-2.5 left-3 max-w-[70%] truncate z-20 rounded bg-[#050c1d]/85 border border-sky-500/30 px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white">
                   {remoteCallsign}
                 </div>
               )}
@@ -622,14 +622,16 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               <StandbyOverlay {...standbyProps} />
             )}
 
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent z-10"
-            />
+            {!hasRemoteVideo && !mainShowsLocal && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent z-10"
+              />
+            )}
 
             {(hasRemoteVideo || mainShowsLocal) && (
               <div className="pointer-events-none absolute top-2.5 left-3 sm:top-3 sm:left-4 max-w-[44%] sm:max-w-[52%] z-20">
-                <div className="font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)] truncate">
+                <div className="inline-block max-w-full rounded bg-[#050c1d]/85 border border-sky-500/30 px-2 py-0.5 font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-white truncate">
                   {mainShowsLocal ? localFullCallsign : remoteCallsign}
                 </div>
               </div>
@@ -637,7 +639,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
             <div className="pointer-events-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 flex flex-col items-end">
               {hasRemoteVideo && (
-                <div className="rounded bg-[#050c1d]/80 border border-sky-500/35 px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-sky-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] whitespace-nowrap">
+                <div className="rounded bg-[#050c1d]/85 border border-sky-500/35 px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-sky-100 whitespace-nowrap">
                   {telemetryLine}
                 </div>
               )}

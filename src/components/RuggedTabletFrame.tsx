@@ -26,10 +26,6 @@ export const RuggedTabletFrame: React.FC<RuggedTabletFrameProps> = ({
     return (
       <div className="fixed inset-0 w-screen h-[100dvh] overflow-hidden select-none flex flex-col justify-between bg-[#050811]">
         {children}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-40 lcd-glass-reflection"
-        />
       </div>
     );
   }

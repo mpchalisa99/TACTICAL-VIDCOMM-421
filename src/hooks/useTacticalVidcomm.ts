@@ -125,8 +125,11 @@ const CAMERA_RELEASE_DELAY_MS = 300;
 const CAMERA_RETRY_DELAY_MS = 400;
 const CAMERA_ACQUIRE_TIMEOUT_MS = 8500;
 
-/** Cap outgoing LAN video stream at 800 kbps to eliminate hotspot Wi-Fi jitter buildup */
-const MAX_VIDEO_BITRATE_BPS = 800_000;
+/** Cap outgoing LAN video stream at 600 kbps to prevent bufferbloat on mobile Hotspots */
+const MAX_VIDEO_BITRATE_BPS = 600_000;
+/** 20ms (0.02s) playout delay hint minimizes WebView jitter buffer accumulation */
+const RECEIVER_PLAYOUT_DELAY_SEC = 0.02;
+const RECEIVER_JITTER_TARGET_MS = 20;
 
 type LowLatencyAudioConstraints = MediaTrackConstraints & {
   latency?: number;
@@ -140,6 +143,84 @@ type ReceiverWithPlayoutHint = RTCRtpReceiver & {
 type EncodingWithNetworkPriority = RTCRtpEncodingParameters & {
   networkPriority?: RTCPriorityType;
 };
+
+function applyLowLatencyReceiverHints(rx: RTCRtpReceiver | null | undefined): void {
+  if (!rx) return;
+  const hinted = rx as ReceiverWithPlayoutHint;
+  if ('playoutDelayHint' in hinted) {
+    try {
+      hinted.playoutDelayHint = RECEIVER_PLAYOUT_DELAY_SEC;
+    } catch {
+      // ignore unsupported hint
+    }
+  }
+  if ('jitterBufferTarget' in hinted) {
+    try {
+      hinted.jitterBufferTarget = RECEIVER_JITTER_TARGET_MS;
+    } catch {
+      // ignore unsupported target
+    }
+  }
+}
+
+/**
+ * Prioritizes hardware-accelerated Android codecs (H.264 first, VP8 second)
+ * ahead of software-heavy VP9/AV1 while retaining RTX/FEC and fallback codecs.
+ */
+function preferHardwareVideoCodecs(pc: RTCPeerConnection | null): void {
+  if (!pc || pc.signalingState === 'closed') return;
+  try {
+    const senderCodecs =
+      typeof RTCRtpSender !== 'undefined' && typeof RTCRtpSender.getCapabilities === 'function'
+        ? (RTCRtpSender.getCapabilities('video')?.codecs ?? [])
+        : [];
+    const receiverCodecs =
+      typeof RTCRtpReceiver !== 'undefined' && typeof RTCRtpReceiver.getCapabilities === 'function'
+        ? (RTCRtpReceiver.getCapabilities('video')?.codecs ?? [])
+        : [];
+
+    const baseCodecs = senderCodecs.length > 0 ? senderCodecs : receiverCodecs;
+    if (baseCodecs.length === 0) return;
+
+    const receiverMimeSet = new Set(receiverCodecs.map((c) => c.mimeType.toLowerCase()));
+    const compatibleCodecs =
+      receiverMimeSet.size > 0
+        ? baseCodecs.filter((c) => receiverMimeSet.has(c.mimeType.toLowerCase()))
+        : baseCodecs;
+    if (compatibleCodecs.length === 0) return;
+
+    const codecRank = (mimeType: string): number => {
+      const mime = mimeType.toLowerCase();
+      if (mime === 'video/h264') return 0;
+      if (mime === 'video/vp8') return 1;
+      if (mime === 'video/rtx') return 2;
+      if (mime === 'video/red' || mime === 'video/ulpfec' || mime === 'video/flexfec-03') {
+        return 3;
+      }
+      return 4;
+    };
+
+    const orderedCodecs = [...compatibleCodecs].sort(
+      (a, b) => codecRank(a.mimeType) - codecRank(b.mimeType)
+    );
+
+    for (const transceiver of pc.getTransceivers()) {
+      const isVideo =
+        transceiver.sender.track?.kind === 'video' ||
+        transceiver.receiver.track?.kind === 'video' ||
+        transceiver.mid === 'video';
+      if (isVideo && typeof transceiver.setCodecPreferences === 'function') {
+        try {
+          transceiver.setCodecPreferences(orderedCodecs);
+        } catch {
+          // ignore if WebView rejects codec order on this transceiver state
+        }
+      }
+    }
+  } catch {
+    // ignore when RTCRtpCapabilities is unavailable
+  }
+}
 
 async function applyLowLatencyVideoSenderParams(
   sender: RTCRtpSender | null | undefined
@@ -169,6 +250,7 @@ async function applyLowLatencyVideoSenderParams(
         fallback.encodings = [{}];
       }
       fallback.encodings[0].maxBitrate = MAX_VIDEO_BITRATE_BPS;
+      fallback.degradationPreference = 'maintain-framerate';
       await sender.setParameters(fallback);
     } catch {
       // ignore if sender parameters are not yet mutable
@@ -800,6 +882,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     } else {
       pc.addTransceiver('video', { direction: 'sendrecv' });
     }
+    preferHardwareVideoCodecs(pc);
   }, []);
 
   const createPeerConnection = useCallback(
@@ -817,21 +900,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       }
 
       pc.ontrack = (event) => {
-        const rx = event.receiver as ReceiverWithPlayoutHint | undefined;
-        if (rx && 'playoutDelayHint' in rx) {
-          try {
-            rx.playoutDelayHint = 0;
-          } catch {
-            // ignore unsupported hint
-          }
-        }
-        if (rx && 'jitterBufferTarget' in rx) {
-          try {
-            rx.jitterBufferTarget = 0;
-          } catch {
-            // ignore unsupported target
-          }
-        }
+        applyLowLatencyReceiverHints(event.receiver);
 
         const eventStream = event.streams && event.streams[0] ? event.streams[0] : null;
         if (eventStream) {
@@ -901,6 +970,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           offeringRef.current = false;
           setLinkStatus('active');
           setConnectedSince((prev) => prev ?? Date.now());
+          pc.getReceivers().forEach(applyLowLatencyReceiverHints);
           void applyBitrateCapToAllVideoSenders(pc);
         } else if (iState === 'checking' || cState === 'connecting') {
           clearAutoHealTimer();
@@ -970,6 +1040,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         await Promise.race([cameraLockRef.current.catch(() => null), sleep(1200)]);
       }
       const pc = createPeerConnection(true);
+      preferHardwareVideoCodecs(pc);
       const offer = await pc.createOffer({
         offerToReceiveAudio: true,
         offerToReceiveVideo: true,
@@ -1130,6 +1201,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           for (const tr of pc.getTransceivers()) {
             if (tr.direction === 'recvonly') tr.direction = 'sendrecv';
           }
+          preferHardwareVideoCodecs(pc);
           await flushPendingIce(pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
@@ -1404,7 +1476,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
               navigator.mediaDevices.getUserMedia({
                 video: {
                   facingMode: { ideal: requestedFacing },
-                  width: { ideal: 640, max: 854 },
+                  width: { ideal: 640, max: 640 },
                   height: { ideal: 480, max: 480 },
                   frameRate: { ideal: 30, max: 30 },
                 },
@@ -1419,7 +1491,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
               navigator.mediaDevices.getUserMedia({
                 video: {
                   facingMode: requestedFacing,
-                  width: { ideal: 640, max: 854 },
+                  width: { ideal: 640, max: 640 },
                   height: { ideal: 480, max: 480 },
                   frameRate: { ideal: 30, max: 30 },
                 },
