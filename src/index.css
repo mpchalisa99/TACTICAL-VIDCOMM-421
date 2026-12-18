@@ -6,6 +6,122 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+/* ============================================================================
+   3 MODERN TACTICAL HUD COLOR PALETTES (data-theme on <html>)
+   1. airforce-blue (Default)  -> Dark Navy + Electric Cyan/Blue
+   2. army-green               -> Dark Olive Charcoal + Tactical Lime/Amber
+   3. black-tactical           -> Stealth Matte Black + Gunmetal Silver + Amber
+   ============================================================================ */
+
+:root,
+[data-theme="airforce-blue"] {
+  --hud-bg: #060E1A;
+  --hud-strip: rgba(4, 9, 20, 0.96);
+  --hud-panel: rgba(11, 25, 44, 0.94);
+  --hud-panel-elevated: rgba(15, 34, 62, 0.92);
+  --hud-panel-deep: rgba(6, 14, 26, 0.92);
+  --hud-overlay: rgba(6, 14, 26, 0.85);
+  --hud-accent: #00B4D8;
+  --hud-accent-bright: #38BDF8;
+  --hud-accent-soft: rgba(56, 189, 248, 0.18);
+  --hud-border: rgba(56, 189, 248, 0.45);
+  --hud-border-strong: rgba(56, 189, 248, 0.8);
+  --hud-border-subtle: rgba(0, 180, 216, 0.25);
+  --hud-text: #F8FAFC;
+  --hud-text-accent: #BAE6FD;
+  --hud-text-muted: #94A3B8;
+  --hud-indicator: #38BDF8;
+  --hud-indicator-glow: rgba(56, 189, 248, 0.85);
+  --hud-host-from: rgba(2, 132, 199, 0.84);
+  --hud-host-to: rgba(3, 105, 161, 0.8);
+  --hud-host-idle-from: #0B192C;
+  --hud-host-idle-to: #112746;
+  --hud-client-idle-from: #081526;
+  --hud-client-idle-to: #0F223D;
+  --hud-primary-btn: #0284C7;
+  --hud-primary-btn-hover: #0EA5E9;
+  --hud-dock-grid: rgba(56, 189, 248, 0.055);
+  --hud-bezel-top: #1E2D47;
+  --hud-bezel-mid: #0F192D;
+  --hud-bezel-bot: #080E1B;
+  --hud-gunmetal-top: #2B3D5C;
+  --hud-gunmetal-mid: #19263D;
+  --hud-gunmetal-bot: #0F1829;
+  --hud-gunmetal-border: rgba(148, 163, 184, 0.55);
+}
+
+[data-theme="army-green"] {
+  --hud-bg: #090E08;
+  --hud-strip: rgba(6, 10, 5, 0.96);
+  --hud-panel: rgba(19, 28, 17, 0.94);
+  --hud-panel-elevated: rgba(27, 40, 24, 0.92);
+  --hud-panel-deep: rgba(9, 14, 8, 0.92);
+  --hud-overlay: rgba(9, 14, 8, 0.86);
+  --hud-accent: #65A30D;
+  --hud-accent-bright: #84CC16;
+  --hud-accent-soft: rgba(132, 204, 22, 0.18);
+  --hud-border: rgba(132, 204, 22, 0.48);
+  --hud-border-strong: rgba(132, 204, 22, 0.84);
+  --hud-border-subtle: rgba(101, 163, 13, 0.28);
+  --hud-text: #F7FEE7;
+  --hud-text-accent: #D9F99D;
+  --hud-text-muted: #A3B899;
+  --hud-indicator: #EAB308;
+  --hud-indicator-glow: rgba(234, 179, 8, 0.85);
+  --hud-host-from: rgba(101, 163, 13, 0.84);
+  --hud-host-to: rgba(77, 124, 15, 0.82);
+  --hud-host-idle-from: #131C11;
+  --hud-host-idle-to: #1C2A19;
+  --hud-client-idle-from: #0E160C;
+  --hud-client-idle-to: #172314;
+  --hud-primary-btn: #65A30D;
+  --hud-primary-btn-hover: #84CC16;
+  --hud-dock-grid: rgba(132, 204, 22, 0.06);
+  --hud-bezel-top: #22301E;
+  --hud-bezel-mid: #131C11;
+  --hud-bezel-bot: #090E08;
+  --hud-gunmetal-top: #2C3D26;
+  --hud-gunmetal-mid: #1A2616;
+  --hud-gunmetal-bot: #0F170D;
+  --hud-gunmetal-border: rgba(132, 204, 22, 0.42);
+}
+
+[data-theme="black-tactical"] {
+  --hud-bg: #050505;
+  --hud-strip: rgba(5, 5, 5, 0.97);
+  --hud-panel: rgba(17, 17, 17, 0.95);
+  --hud-panel-elevated: rgba(28, 28, 30, 0.94);
+  --hud-panel-deep: rgba(8, 8, 8, 0.94);
+  --hud-overlay: rgba(8, 8, 8, 0.88);
+  --hud-accent: #94A3B8;
+  --hud-accent-bright: #F59E0B;
+  --hud-accent-soft: rgba(245, 158, 11, 0.16);
+  --hud-border: rgba(148, 163, 184, 0.48);
+  --hud-border-strong: rgba(245, 158, 11, 0.82);
+  --hud-border-subtle: rgba(148, 163, 184, 0.24);
+  --hud-text: #F8FAFC;
+  --hud-text-accent: #E2E8F0;
+  --hud-text-muted: #94A3B8;
+  --hud-indicator: #F59E0B;
+  --hud-indicator-glow: rgba(245, 158, 11, 0.88);
+  --hud-host-from: rgba(217, 119, 6, 0.84);
+  --hud-host-to: rgba(146, 64, 14, 0.82);
+  --hud-host-idle-from: #141416;
+  --hud-host-idle-to: #1E2024;
+  --hud-client-idle-from: #101012;
+  --hud-client-idle-to: #191B1F;
+  --hud-primary-btn: #D97706;
+  --hud-primary-btn-hover: #F59E0B;
+  --hud-dock-grid: rgba(148, 163, 184, 0.05);
+  --hud-bezel-top: #26292E;
+  --hud-bezel-mid: #141619;
+  --hud-bezel-bot: #070708;
+  --hud-gunmetal-top: #2D3138;
+  --hud-gunmetal-mid: #1B1D22;
+  --hud-gunmetal-bot: #101114;
+  --hud-gunmetal-border: rgba(148, 163, 184, 0.5);
+}
+
 @layer base {
   html,
   body,
@@ -17,8 +133,8 @@
     max-width: 100vw;
     margin: 0;
     padding: 0;
-    background-color: #050811;
-    color: #f1f5f9;
+    background-color: var(--hud-bg);
+    color: var(--hud-text);
     font-family: var(--font-sans);
     overflow: hidden;
     overscroll-behavior: none;
@@ -40,6 +156,10 @@
     opacity: 0 !important;
     pointer-events: none !important;
   }
+}
+
+.hud-theme-transition {
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
 /* Dark perforated steel desk surface beneath the rugged tablet */
@@ -77,16 +197,37 @@
   box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 
-/* Dark-Navy / Military Blue armor header band (100% offline inline SVG) */
+/* Theme-adaptive header tactical camo / stealth bands (100% offline inline SVG) */
 .tactical-camo-header {
-  background-color: #071329;
+  background-color: #060E1A;
   background-image:
-    linear-gradient(180deg, rgba(6, 15, 34, 0.55) 0%, rgba(10, 26, 56, 0.4) 50%, rgba(4, 9, 22, 0.85) 100%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='120' viewBox='0 0 420 120'%3E%3Crect width='420' height='120' fill='%23081630'/%3E%3Cpath d='M-10 35C22 10 68 8 92 34c18 20 5 52-24 62-28 10-66 4-82-22z' fill='%23040c1c'/%3E%3Cpath d='M110 -8c38-4 76 16 86 42 12 30-16 56-48 52-30-4-54-22-58-48-3-20 4-44 20-46z' fill='%230f254d'/%3E%3Cpath d='M215 12c30-18 82-14 104 16 18 24 4 64-32 72-38 8-76-12-86-42-6-18-2-36 14-46z' fill='%23040c1c'/%3E%3Cpath d='M330 22c34-14 78-4 98 24 14 20 8 56-22 66-32 12-74 2-88-26-10-20-10-54 12-64z' fill='%23122c5c'/%3E%3Cpath d='M55 72c28-14 72-12 96 10 14 14 12 36-8 44-32 14-82 6-98-18-8-12-6-28 10-36z' fill='%2315346b' opacity='0.55'/%3E%3Cpath d='M258 64c26-12 62-6 82 14 12 12 8 34-12 42-28 10-66 4-80-16-8-12-4-34 10-40z' fill='%230c1f42' opacity='0.75'/%3E%3C/svg%3E");
+    linear-gradient(180deg, rgba(6, 14, 26, 0.55) 0%, rgba(11, 25, 44, 0.4) 50%, rgba(4, 9, 20, 0.88) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='120' viewBox='0 0 420 120'%3E%3Crect width='420' height='120' fill='%23060E1A'/%3E%3Cpath d='M-10 35C22 10 68 8 92 34c18 20 5 52-24 62-28 10-66 4-82-22z' fill='%23040A14'/%3E%3Cpath d='M110 -8c38-4 76 16 86 42 12 30-16 56-48 52-30-4-54-22-58-48-3-20 4-44 20-46z' fill='%230B192C'/%3E%3Cpath d='M215 12c30-18 82-14 104 16 18 24 4 64-32 72-38 8-76-12-86-42-6-18-2-36 14-46z' fill='%23040A14'/%3E%3Cpath d='M330 22c34-14 78-4 98 24 14 20 8 56-22 66-32 12-74 2-88-26-10-20-10-54 12-64z' fill='%23102645'/%3E%3Cpath d='M55 72c28-14 72-12 96 10 14 14 12 36-8 44-32 14-82 6-98-18-8-12-6-28 10-36z' fill='%23143059' opacity='0.55'/%3E%3Cpath d='M258 64c26-12 62-6 82 14 12 12 8 34-12 42-28 10-66 4-80-16-8-12-4-34 10-40z' fill='%230B192C' opacity='0.75'/%3E%3C/svg%3E");
   background-size: 100% 100%, 420px 120px;
 }
 
-/* Military gold-to-amber metallic headline gradient with crisp stencil-like punch */
+[data-theme="army-green"] .tactical-camo-header {
+  background-color: #090E08;
+  background-image:
+    linear-gradient(180deg, rgba(9, 14, 8, 0.55) 0%, rgba(19, 28, 17, 0.42) 50%, rgba(6, 10, 5, 0.88) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='120' viewBox='0 0 420 120'%3E%3Crect width='420' height='120' fill='%23090E08'/%3E%3Cpath d='M-10 35C22 10 68 8 92 34c18 20 5 52-24 62-28 10-66 4-82-22z' fill='%23060A05'/%3E%3Cpath d='M110 -8c38-4 76 16 86 42 12 30-16 56-48 52-30-4-54-22-58-48-3-20 4-44 20-46z' fill='%23131C11'/%3E%3Cpath d='M215 12c30-18 82-14 104 16 18 24 4 64-32 72-38 8-76-12-86-42-6-18-2-36 14-46z' fill='%23060A05'/%3E%3Cpath d='M330 22c34-14 78-4 98 24 14 20 8 56-22 66-32 12-74 2-88-26-10-20-10-54 12-64z' fill='%231E2D19'/%3E%3Cpath d='M55 72c28-14 72-12 96 10 14 14 12 36-8 44-32 14-82 6-98-18-8-12-6-28 10-36z' fill='%23263820' opacity='0.55'/%3E%3Cpath d='M258 64c26-12 62-6 82 14 12 12 8 34-12 42-28 10-66 4-80-16-8-12-4-34 10-40z' fill='%23131C11' opacity='0.75'/%3E%3C/svg%3E");
+}
+
+[data-theme="black-tactical"] .tactical-camo-header {
+  background-color: #050505;
+  background-image:
+    linear-gradient(180deg, rgba(17, 17, 17, 0.55) 0%, rgba(10, 10, 10, 0.5) 50%, rgba(5, 5, 5, 0.92) 100%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(148, 163, 184, 0.045) 0px,
+      rgba(148, 163, 184, 0.045) 2px,
+      transparent 2px,
+      transparent 14px
+    );
+  background-size: 100% 100%, auto;
+}
+
+/* Military gold-to-amber metallic headline gradient (adapts subtly in black-tactical stealth) */
 .tactical-title-gold {
   background: linear-gradient(180deg, #fffbe6 0%, #fde047 36%, #eab308 72%, #b45309 100%);
   -webkit-background-clip: text;
@@ -95,18 +236,25 @@
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.92));
 }
 
-/* Clean dark-navy Military Blue backdrop inside standby video stage */
+[data-theme="black-tactical"] .tactical-title-gold {
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 44%, #94a3b8 80%, #64748b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Theme-adaptive standby backdrop */
 .tactical-stage-bg {
-  background-color: #040916;
+  background-color: var(--hud-bg);
   background-image: radial-gradient(
     ellipse at 50% 42%,
-    rgba(29, 78, 216, 0.24) 0%,
-    rgba(7, 17, 38, 0.96) 62%,
-    #03060f 100%
+    var(--hud-accent-soft) 0%,
+    var(--hud-panel) 58%,
+    var(--hud-bg) 100%
   );
 }
 
-/* Subtle diagonal glass reflection across the rugged LCD panel */
+/* Subtle diagonal glass reflection across the rugged tablet bezel LCD panel */
 .lcd-glass-reflection {
   background: linear-gradient(
     118deg,
@@ -119,16 +267,15 @@
   );
 }
 
-/* Cybernetic dark-navy bottom dock plate */
+/* Theme-adaptive bottom dock plate */
 .cyber-dock-plate {
-  background:
-    linear-gradient(180deg, rgba(8, 18, 40, 0.96) 0%, rgba(4, 9, 20, 0.98) 100%);
+  background-color: var(--hud-bg);
   background-image:
-    linear-gradient(180deg, rgba(8, 18, 40, 0.95) 0%, rgba(4, 9, 20, 0.98) 100%),
+    linear-gradient(180deg, var(--hud-panel) 0%, var(--hud-bg) 100%),
     repeating-linear-gradient(
       90deg,
-      rgba(56, 189, 248, 0.055) 0px,
-      rgba(56, 189, 248, 0.055) 1px,
+      var(--hud-dock-grid) 0px,
+      var(--hud-dock-grid) 1px,
       transparent 1px,
       transparent 16px
     );
@@ -136,22 +283,33 @@
 
 /* Beveled physical-virtual metallic pill housing */
 .pill-tray-bezel {
-  background: linear-gradient(180deg, #1e2d47 0%, #0f192d 45%, #080e1b 100%);
+  background: linear-gradient(
+    180deg,
+    var(--hud-bezel-top) 0%,
+    var(--hud-bezel-mid) 45%,
+    var(--hud-bezel-bot) 100%
+  );
   box-shadow:
     0 6px 18px rgba(0, 0, 0, 0.78),
-    inset 0 1px 0 rgba(147, 197, 253, 0.28),
+    inset 0 1px 0 var(--hud-border),
     inset 0 -1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .pill-btn-gunmetal {
-  background: linear-gradient(180deg, #2b3d5c 0%, #19263d 52%, #0f1829 100%);
+  background: linear-gradient(
+    180deg,
+    var(--hud-gunmetal-top) 0%,
+    var(--hud-gunmetal-mid) 52%,
+    var(--hud-gunmetal-bot) 100%
+  );
+  border-color: var(--hud-gunmetal-border);
   box-shadow:
-    inset 0 1px 0 rgba(191, 219, 254, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
     inset 0 -2px 4px rgba(0, 0, 0, 0.65),
     0 1px 2px rgba(0, 0, 0, 0.7);
 }
 .pill-btn-gunmetal:hover {
-  background: linear-gradient(180deg, #354c73 0%, #20314f 52%, #152138 100%);
+  filter: brightness(1.12);
 }
 
 .pill-btn-emerald {
@@ -163,6 +321,14 @@
 }
 .pill-btn-emerald:hover {
   background: linear-gradient(180deg, #5cb06c 0%, #378247 50%, #215a2d 100%);
+}
+
+[data-theme="army-green"] .pill-btn-emerald {
+  background: linear-gradient(180deg, #65a30d 0%, #4d7c0f 50%, #365314 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(217, 249, 157, 0.48),
+    inset 0 -2px 5px rgba(26, 46, 5, 0.85),
+    0 0 14px rgba(132, 204, 22, 0.3);
 }
 
 .pill-btn-crimson {
@@ -196,6 +362,9 @@
   .animate-status-blink {
     animation: none;
   }
+  .hud-theme-transition {
+    transition: none;
+  }
 }
 
 /* Safe-area spacing helpers for Android tablet / phone / Capacitor cutouts */
@@ -215,9 +384,9 @@
   width: 6px;
 }
 .tactical-scroll::-webkit-scrollbar-track {
-  background: rgba(8, 18, 40, 0.65);
+  background: var(--hud-panel-deep);
 }
 .tactical-scroll::-webkit-scrollbar-thumb {
-  background: rgba(56, 189, 248, 0.38);
+  background: var(--hud-border);
   border-radius: 3px;
 }

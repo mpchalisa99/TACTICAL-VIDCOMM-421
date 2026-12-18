@@ -26,26 +26,26 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onFlipCamera,
 }) => {
   return (
-    <footer className="shrink-0 z-30 w-full cyber-dock-plate border-t border-sky-500/35 py-1.5 px-3 pb-[max(0.35rem,env(safe-area-inset-bottom))] px-safe select-none overflow-hidden">
+    <footer className="shrink-0 z-30 w-full cyber-dock-plate hud-theme-transition border-t border-[var(--hud-border)] py-1.5 px-3 pb-[max(0.35rem,env(safe-area-inset-bottom))] px-safe select-none overflow-hidden">
       {/* Slim 3-Pill Tactical Control Bar flush to bottom edge */}
       <nav
         aria-label="Kontrol Audio dan Kamera"
         className="w-full flex items-center justify-center"
       >
-        <div className="pill-tray-bezel rounded-[16px] sm:rounded-[18px] px-1.5 sm:px-2.5 py-1 border border-sky-400/25 grid grid-cols-3 gap-1.5 sm:gap-2.5 w-full max-w-[clamp(260px,96vw,430px)]">
+        <div className="pill-tray-bezel hud-theme-transition rounded-[16px] sm:rounded-[18px] px-1.5 sm:px-2.5 py-1 border border-[var(--hud-border-subtle)] grid grid-cols-3 gap-1.5 sm:gap-2.5 w-full max-w-[clamp(260px,96vw,430px)]">
           {/* 1. MUTE MIC */}
           <button
             type="button"
             onClick={onToggleMic}
             aria-pressed={isMicMuted}
             aria-label={isMicMuted ? 'Aktifkan mikrofon' : 'Matikan mikrofon'}
-            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-xl min-w-0"
+            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-bright)] rounded-xl min-w-0"
           >
             <span
               className={`w-full h-[clamp(28px,4.6dvh,34px)] [@media(max-height:480px)]:h-6 rounded-full border flex items-center justify-center transition-all duration-150 group-active:scale-[0.97] ${
                 isMicMuted
                   ? 'pill-btn-crimson border-red-300/65 text-white'
-                  : 'pill-btn-gunmetal border-zinc-500/65 text-slate-100'
+                  : 'pill-btn-gunmetal text-[var(--hud-text)]'
               }`}
             >
               {isMicMuted ? (
@@ -56,7 +56,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             </span>
             <span
               className={`mt-0.5 font-display font-semibold uppercase tracking-[0.06em] text-[clamp(8.5px,2.1vw,10px)] leading-none whitespace-nowrap truncate max-w-full ${
-                isMicMuted ? 'text-rose-300' : 'text-slate-200'
+                isMicMuted ? 'text-rose-300' : 'text-[var(--hud-text-accent)]'
               }`}
             >
               {isMicMuted ? 'UNMUTE MIC' : 'MUTE MIC'}
@@ -98,12 +98,12 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             type="button"
             onClick={onFlipCamera}
             aria-label={`Tukar kamera (saat ini ${facingMode === 'user' ? 'depan' : 'belakang'})`}
-            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-xl min-w-0"
+            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-indicator)] rounded-xl min-w-0"
           >
-            <span className="w-full h-[clamp(28px,4.6dvh,34px)] [@media(max-height:480px)]:h-6 rounded-full border pill-btn-gunmetal border-zinc-500/65 text-slate-100 flex items-center justify-center transition-all duration-150 group-active:scale-[0.97]">
+            <span className="w-full h-[clamp(28px,4.6dvh,34px)] [@media(max-height:480px)]:h-6 rounded-full border pill-btn-gunmetal text-[var(--hud-text)] flex items-center justify-center transition-all duration-150 group-active:scale-[0.97]">
               <SwitchCamera className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </span>
-            <span className="mt-0.5 font-display font-semibold uppercase tracking-[0.06em] text-[clamp(8.5px,2.1vw,10px)] leading-none text-slate-200 whitespace-nowrap truncate max-w-full">
+            <span className="mt-0.5 font-display font-semibold uppercase tracking-[0.06em] text-[clamp(8.5px,2.1vw,10px)] leading-none text-[var(--hud-text-accent)] whitespace-nowrap truncate max-w-full">
               FLIP CAMERA
             </span>
           </button>

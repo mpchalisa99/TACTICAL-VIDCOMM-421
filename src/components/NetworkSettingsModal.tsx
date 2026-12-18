@@ -133,23 +133,23 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-xl bg-[#060d1e] border border-sky-500/40 shadow-2xl overflow-hidden"
+        className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-xl bg-[var(--hud-bg)] border border-[var(--hud-border)] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-sky-900/70 bg-[#08132b]">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[var(--hud-border-subtle)] bg-[var(--hud-panel)]">
           <div className="flex items-center gap-2.5">
-            <SlidersHorizontal className="w-4 h-4 text-sky-400" />
+            <SlidersHorizontal className="w-4 h-4 text-[var(--hud-accent-bright)]" />
             <h2
               id="settings-modal-title"
-              className="font-display font-bold uppercase tracking-[0.06em] text-sm sm:text-base text-slate-100"
+              className="font-display font-bold uppercase tracking-[0.06em] text-sm sm:text-base text-[var(--hud-text)]"
             >
               Diagnostik &amp; Pengaturan LAN
             </h2>
@@ -158,7 +158,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Tutup diagnostik"
-            className="min-h-[38px] min-w-[38px] rounded-lg border border-sky-900/80 hover:border-sky-400/60 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+            className="min-h-[38px] min-w-[38px] rounded-lg border border-[var(--hud-border-subtle)] hover:border-[var(--hud-border-strong)] text-[var(--hud-text-muted)] hover:text-white flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -167,15 +167,15 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
         {/* Body */}
         <div className="flex-1 overflow-y-auto tactical-scroll p-4 sm:p-5 space-y-5">
           {/* Device IP & Refresh Readout */}
-          <div className="rounded-lg bg-[#091630]/90 border border-sky-500/35 p-3.5 space-y-2.5">
+          <div className="rounded-lg bg-[var(--hud-panel)] border border-[var(--hud-border)] p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-slate-300">
-                <Network className="w-3.5 h-3.5 text-sky-400" />
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[var(--hud-text-muted)]">
+                <Network className="w-3.5 h-3.5 text-[var(--hud-accent-bright)]" />
                 <span>IP PERANGKAT INI</span>
               </span>
               <span
                 className={`font-mono tabular-nums font-bold text-xs ${
-                  localIp ? 'text-sky-300' : 'text-amber-300'
+                  localIp ? 'text-[var(--hud-accent-bright)]' : 'text-[var(--hud-indicator)]'
                 }`}
               >
                 {localIp
@@ -187,11 +187,11 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-slate-300">
-                <Wifi className="w-3.5 h-3.5 text-sky-400" />
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[var(--hud-text-muted)]">
+                <Wifi className="w-3.5 h-3.5 text-[var(--hud-accent-bright)]" />
                 <span>STATUS PERAN</span>
               </span>
-              <span className="font-mono text-[11px] font-semibold text-sky-200 text-right">
+              <span className="font-mono text-[11px] font-semibold text-[var(--hud-text-accent)] text-right">
                 {roleStatusText}
               </span>
             </div>
@@ -200,26 +200,26 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
               type="button"
               onClick={() => void onRefreshConnection()}
               disabled={isRefreshing}
-              className="w-full min-h-[40px] px-4 rounded-lg bg-[#0f2347] hover:bg-[#163163] disabled:opacity-80 border border-sky-500/40 text-sky-100 font-display font-bold uppercase tracking-[0.07em] text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full min-h-[40px] px-4 rounded-lg bg-[var(--hud-panel-elevated)] hover:brightness-110 disabled:opacity-80 border border-[var(--hud-border)] text-[var(--hud-text)] font-display font-bold uppercase tracking-[0.07em] text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
             >
               <RefreshCw
-                className={`w-4 h-4 text-sky-300 ${isBusy ? 'animate-spin' : ''}`}
+                className={`w-4 h-4 text-[var(--hud-accent-bright)] ${isBusy ? 'animate-spin' : ''}`}
               />
               <span>{isBusy ? 'MENYAMBUNGKAN ULANG...' : 'REFRESH KONEKSI'}</span>
             </button>
           </div>
 
           {/* Video Layout Mode */}
-          <div className="space-y-2 border-t border-sky-900/60 pt-4">
-            <p className="text-xs font-semibold text-slate-200">Mode Tampilan Video</p>
+          <div className="space-y-2 border-t border-[var(--hud-border-subtle)] pt-4">
+            <p className="text-xs font-semibold text-[var(--hud-text)]">Mode Tampilan Video</p>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => onLayoutModeChange('pip')}
                 className={`min-h-[42px] px-3 rounded-lg border flex items-center justify-center gap-2 text-xs font-medium cursor-pointer transition-colors ${
                   layoutMode === 'pip'
-                    ? 'bg-blue-600/30 border-sky-400 text-white'
-                    : 'bg-[#08152e] border-sky-900/70 text-slate-300 hover:border-sky-500/60'
+                    ? 'bg-[var(--hud-accent-soft)] border-[var(--hud-border-strong)] text-white'
+                    : 'bg-[var(--hud-panel)] border-[var(--hud-border-subtle)] text-[var(--hud-text-muted)] hover:border-[var(--hud-border)]'
                 }`}
               >
                 <PictureInPicture2 className="w-4 h-4" />
@@ -230,8 +230,8 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
                 onClick={() => onLayoutModeChange('split')}
                 className={`min-h-[42px] px-3 rounded-lg border flex items-center justify-center gap-2 text-xs font-medium cursor-pointer transition-colors ${
                   layoutMode === 'split'
-                    ? 'bg-blue-600/30 border-sky-400 text-white'
-                    : 'bg-[#08152e] border-sky-900/70 text-slate-300 hover:border-sky-500/60'
+                    ? 'bg-[var(--hud-accent-soft)] border-[var(--hud-border-strong)] text-white'
+                    : 'bg-[var(--hud-panel)] border-[var(--hud-border-subtle)] text-[var(--hud-text-muted)] hover:border-[var(--hud-border)]'
                 }`}
               >
                 <Columns2 className="w-4 h-4" />
@@ -241,26 +241,26 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
           </div>
 
           {/* Collapsed Emergency Menu: Manual IP Input & Forced Role Switch */}
-          <div className="border-t border-sky-900/60 pt-4 space-y-3">
+          <div className="border-t border-[var(--hud-border-subtle)] pt-4 space-y-3">
             <button
               type="button"
               onClick={() => setShowEmergencyIp((prev) => !prev)}
               aria-expanded={showEmergencyIp}
-              className="w-full min-h-[40px] px-3 rounded-lg bg-[#08152e] hover:bg-[#0d2147] border border-sky-800/80 text-sky-200 text-xs font-medium flex items-center justify-between cursor-pointer transition-colors"
+              className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--hud-panel)] hover:bg-[var(--hud-panel-elevated)] border border-[var(--hud-border)] text-[var(--hud-text-accent)] text-xs font-medium flex items-center justify-between cursor-pointer transition-colors"
             >
               <span className="flex items-center gap-2">
-                <Wrench className="w-3.5 h-3.5 text-amber-300" />
+                <Wrench className="w-3.5 h-3.5 text-[var(--hud-indicator)]" />
                 <span>Mode Darurat (Ganti Peran / Input IP Manual)</span>
               </span>
               <ChevronDown
-                className={`w-4 h-4 text-sky-300 transition-transform ${
+                className={`w-4 h-4 text-[var(--hud-accent-bright)] transition-transform ${
                   showEmergencyIp ? 'rotate-180' : ''
                 }`}
               />
             </button>
 
             {showEmergencyIp && (
-              <div className="rounded-lg border border-sky-800/70 bg-[#040a18] p-3">
+              <div className="rounded-lg border border-[var(--hud-border)] bg-[var(--hud-panel-deep)] p-3">
                 <ManualRoleControlPanel
                   roleMode={roleMode}
                   manualHostIp={manualHostIp}
@@ -278,36 +278,38 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
           </div>
 
           {/* Operational Metadata */}
-          <div className="border-t border-sky-900/60 pt-4 space-y-1.5 text-xs">
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="text-slate-400">App ID (Capacitor APK)</span>
-              <span className="font-mono text-[11px] text-slate-200">
+          <div className="border-t border-[var(--hud-border-subtle)] pt-4 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between text-[var(--hud-text)]">
+              <span className="text-[var(--hud-text-muted)]">App ID (Capacitor APK)</span>
+              <span className="font-mono text-[11px] text-[var(--hud-text)]">
                 id.mil.tniau.tacticalvidcomm421
               </span>
             </div>
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="text-slate-400">Target Signaling</span>
-              <span className="font-mono text-[11px] text-sky-300">{activeWsUrl}</span>
+            <div className="flex items-center justify-between text-[var(--hud-text)]">
+              <span className="text-[var(--hud-text-muted)]">Target Signaling</span>
+              <span className="font-mono text-[11px] text-[var(--hud-accent-bright)]">
+                {activeWsUrl}
+              </span>
             </div>
             {peerLocalIp && (
-              <div className="flex items-center justify-between text-slate-300">
-                <span className="text-slate-400">IP Kabin Lawan</span>
+              <div className="flex items-center justify-between text-[var(--hud-text)]">
+                <span className="text-[var(--hud-text-muted)]">IP Kabin Lawan</span>
                 <span className="font-mono text-[11px] text-emerald-300">{peerLocalIp}</span>
               </div>
             )}
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="text-slate-400">Server WebSocket</span>
+            <div className="flex items-center justify-between text-[var(--hud-text)]">
+              <span className="text-[var(--hud-text-muted)]">Server WebSocket</span>
               <span
-                className={`font-mono ${wsConnected ? 'text-emerald-400' : 'text-amber-300'}`}
+                className={`font-mono ${wsConnected ? 'text-emerald-400' : 'text-[var(--hud-indicator)]'}`}
               >
                 {wsConnected ? 'TERHUBUNG' : 'MENYAMBUNGKAN'}
               </span>
             </div>
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="flex items-center gap-1.5 text-slate-400">
+            <div className="flex items-center justify-between text-[var(--hud-text)]">
+              <span className="flex items-center gap-1.5 text-[var(--hud-text-muted)]">
                 <Sun className="w-3.5 h-3.5" /> Screen Wake Lock
               </span>
-              <span className="font-mono text-slate-100">
+              <span className="font-mono text-[var(--hud-text)]">
                 {wakeLockActive
                   ? 'AKTIF'
                   : wakeLockSupported
@@ -315,14 +317,14 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
                     : 'Tidak didukung'}
               </span>
             </div>
-            <div className="flex items-center justify-between text-slate-300">
-              <span className="text-slate-400">ICE State</span>
-              <span className="font-mono uppercase text-slate-100">{iceState}</span>
+            <div className="flex items-center justify-between text-[var(--hud-text)]">
+              <span className="text-[var(--hud-text-muted)]">ICE State</span>
+              <span className="font-mono uppercase text-[var(--hud-text)]">{iceState}</span>
             </div>
             {localCandidates.length > 0 && (
-              <div className="flex items-start justify-between gap-4 text-slate-300">
-                <span className="text-slate-400 shrink-0">IP LAN Lokal</span>
-                <span className="font-mono text-[11px] text-sky-300 text-right break-all">
+              <div className="flex items-start justify-between gap-4 text-[var(--hud-text)]">
+                <span className="text-[var(--hud-text-muted)] shrink-0">IP LAN Lokal</span>
+                <span className="font-mono text-[11px] text-[var(--hud-accent-bright)] text-right break-all">
                   {localCandidates.slice(0, 3).join(', ')}
                 </span>
               </div>
@@ -330,31 +332,31 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
           </div>
 
           {/* Optional Reference Script for Desktop LAN WebSocket Relay */}
-          <div className="border-t border-sky-900/60 pt-4 space-y-2">
+          <div className="border-t border-[var(--hud-border-subtle)] pt-4 space-y-2">
             <button
               type="button"
               onClick={() => setShowServerRef((prev) => !prev)}
-              className="w-full min-h-[38px] px-3 rounded-lg bg-[#08152e] hover:bg-[#0d2147] border border-sky-900/70 text-slate-200 text-xs font-medium flex items-center justify-between cursor-pointer"
+              className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--hud-panel)] hover:bg-[var(--hud-panel-elevated)] border border-[var(--hud-border-subtle)] text-[var(--hud-text)] text-xs font-medium flex items-center justify-between cursor-pointer"
             >
               <span className="flex items-center gap-2">
-                <Terminal className="w-3.5 h-3.5 text-sky-400" />
+                <Terminal className="w-3.5 h-3.5 text-[var(--hud-accent-bright)]" />
                 <span>Skrip Server WebSocket LAN (port 8080)</span>
               </span>
-              <span className="font-mono text-[10px] text-slate-400">
+              <span className="font-mono text-[10px] text-[var(--hud-text-muted)]">
                 {showServerRef ? 'Tutup' : 'Lihat'}
               </span>
             </button>
 
             {showServerRef && (
-              <div className="rounded-lg border border-sky-900/70 bg-black overflow-hidden">
-                <div className="flex items-center justify-between px-3 py-1.5 border-b border-sky-900/70">
-                  <span className="font-mono text-[10.5px] text-slate-400">
+              <div className="rounded-lg border border-[var(--hud-border-subtle)] bg-black overflow-hidden">
+                <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--hud-border-subtle)]">
+                  <span className="font-mono text-[10.5px] text-[var(--hud-text-muted)]">
                     signaling-server.mjs
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleCopySnippet()}
-                    className="px-2 py-1 rounded border border-sky-800 hover:border-sky-400 text-[11px] text-slate-200 flex items-center gap-1 cursor-pointer"
+                    className="px-2 py-1 rounded border border-[var(--hud-border)] hover:border-[var(--hud-border-strong)] text-[11px] text-[var(--hud-text)] flex items-center gap-1 cursor-pointer"
                   >
                     {copiedScript ? (
                       <Check className="w-3 h-3 text-emerald-400" />
@@ -373,7 +375,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
 
           {/* Disconnect active call */}
           {linkStatus === 'active' && (
-            <div className="border-t border-sky-900/60 pt-4">
+            <div className="border-t border-[var(--hud-border-subtle)] pt-4">
               <button
                 type="button"
                 onClick={() => {
@@ -389,7 +391,7 @@ export const NetworkSettingsModal: React.FC<NetworkSettingsModalProps> = ({
           )}
 
           {/* Exit APK button */}
-          <div className="border-t border-sky-900/60 pt-4">
+          <div className="border-t border-[var(--hud-border-subtle)] pt-4">
             <button
               type="button"
               onClick={() => {

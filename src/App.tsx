@@ -6,6 +6,7 @@ import { RuggedTabletFrame } from './components/RuggedTabletFrame';
 import { TacticalHeader } from './components/TacticalHeader';
 import { VideoStage } from './components/VideoStage';
 import { useDeviceStatus } from './hooks/useDeviceStatus';
+import { useHudTheme } from './hooks/useHudTheme';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useTacticalVidcomm } from './hooks/useTacticalVidcomm';
 
@@ -49,6 +50,7 @@ export default function App() {
   const vidcomm = useTacticalVidcomm();
   const device = useDeviceStatus();
   const { isInstalled } = usePWAInstall();
+  const { theme: hudTheme, setTheme: setHudTheme } = useHudTheme();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
@@ -173,6 +175,8 @@ export default function App() {
           roleMode={vidcomm.roleMode}
           isScanning={vidcomm.isRefreshing || vidcomm.isScanningSubnet}
           wibTime={device.wibTime}
+          hudTheme={hudTheme}
+          onSelectTheme={setHudTheme}
         />
 
         {/* 2. 100% Edge-to-Edge Video Stage + WakeLock Micro-Badge + Exit APK + PiP */}
@@ -269,7 +273,7 @@ export default function App() {
       {/* Exit APK Confirmation Modal (non-blocking, no window.confirm) */}
       {exitConfirmOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="exit-apk-title"
@@ -278,7 +282,7 @@ export default function App() {
           }}
         >
           <div
-            className="w-full max-w-xs sm:max-w-sm rounded-xl bg-[#060d1e] border border-sky-500/40 shadow-2xl p-5 text-center space-y-4"
+            className="w-full max-w-xs sm:max-w-sm rounded-xl bg-[var(--hud-bg)] border border-[var(--hud-border)] shadow-2xl p-5 text-center space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto w-11 h-11 rounded-full bg-rose-500/15 border border-rose-500/50 flex items-center justify-center text-rose-400">

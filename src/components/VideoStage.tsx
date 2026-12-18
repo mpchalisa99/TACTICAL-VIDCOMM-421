@@ -426,12 +426,12 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         onClick={onOpenSettings}
         title="Buka Pengaturan & Mode Darurat"
         aria-label="Buka pengaturan dan mode darurat"
-        className={`h-7 sm:h-8 px-2 rounded bg-[#050c1d]/85 border font-mono text-[9.5px] font-semibold uppercase tracking-wide flex items-center whitespace-nowrap cursor-pointer transition-colors ${
+        className={`h-7 sm:h-8 px-2 rounded bg-[var(--hud-overlay)] border font-mono text-[9.5px] font-semibold uppercase tracking-wide flex items-center whitespace-nowrap cursor-pointer transition-colors ${
           roleMode === 'host'
-            ? 'border-sky-400/65 text-sky-200 hover:border-sky-300'
+            ? 'border-[var(--hud-border-strong)] text-[var(--hud-accent-bright)] hover:text-white'
             : roleMode === 'client'
               ? 'border-emerald-400/65 text-emerald-200 hover:border-emerald-300'
-              : 'border-sky-500/45 text-sky-200 hover:border-sky-300'
+              : 'border-[var(--hud-border)] text-[var(--hud-text-accent)] hover:border-[var(--hud-border-strong)]'
         }`}
       >
         {roleBadgeLabel}
@@ -442,7 +442,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         onClick={() => void onRefreshConnection()}
         title="Refresh Koneksi"
         aria-label="Refresh koneksi jaringan lokal"
-        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[#050c1d]/85 border border-sky-500/40 hover:border-sky-300 text-sky-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border)] hover:border-[var(--hud-border-strong)] text-[var(--hud-accent-bright)] hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-bright)]"
       >
         <RefreshCw
           className={`w-3.5 h-3.5 ${isRefreshing || isScanningSubnet ? 'animate-spin' : ''}`}
@@ -458,7 +458,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             : 'Ubah ke tampilan Layar Penuh + PiP'
         }
         aria-label="Tukar mode tampilan PiP atau Split"
-        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[#050c1d]/85 border border-sky-500/40 hover:border-sky-300 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border)] hover:border-[var(--hud-border-strong)] text-[var(--hud-text-accent)] hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-bright)]"
       >
         {layoutMode === 'pip' ? (
           <Columns2 className="w-3.5 h-3.5" />
@@ -472,7 +472,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         onClick={onOpenSettings}
         title="Diagnostik & Mode Darurat"
         aria-label="Buka menu diagnostik dan pengaturan"
-        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[#050c1d]/85 border border-sky-500/40 hover:border-sky-300 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border)] hover:border-[var(--hud-border-strong)] text-[var(--hud-text-accent)] hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-bright)]"
       >
         <SlidersHorizontal className="w-3.5 h-3.5" />
       </button>
@@ -487,7 +487,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               : 'Tampilkan Bingkai Rugged Tablet'
           }
           aria-label="Tukar mode bingkai tablet atau layar penuh"
-          className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[#050c1d]/85 border border-sky-500/40 hover:border-sky-300 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          className="h-7 w-7 sm:h-8 sm:w-8 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border)] hover:border-[var(--hud-border-strong)] text-[var(--hud-text-accent)] hover:text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-bright)]"
         >
           {ruggedFrameEnabled ? (
             <Maximize2 className="w-3.5 h-3.5" />
@@ -511,22 +511,22 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   );
 
   const renderWakeLockMicroBadge = () => (
-    <div className="pointer-events-none absolute bottom-2 left-2.5 sm:bottom-3 sm:left-3 z-20 inline-flex items-center gap-1.5 rounded bg-[#050c1d]/90 border border-sky-500/30 px-1.5 py-0.5">
+    <div className="pointer-events-none absolute bottom-2 left-2.5 sm:bottom-3 sm:left-3 z-20 inline-flex items-center gap-1.5 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-1.5 py-0.5">
       <span
         className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-          wakeLockActive ? 'bg-[#5ee872]' : 'bg-amber-300/90'
+          wakeLockActive ? 'bg-[#5ee872]' : 'bg-[var(--hud-indicator)]'
         }`}
         aria-hidden="true"
       />
       <span
         className={`font-mono uppercase tracking-[0.06em] text-[8.5px] sm:text-[9.5px] leading-none whitespace-nowrap ${
-          wakeLockActive ? 'text-[#5ee872]' : 'text-amber-200/90'
+          wakeLockActive ? 'text-[#5ee872]' : 'text-[var(--hud-indicator)]'
         }`}
       >
         {wakeLockActive ? 'WAKELOCK ACTIVE' : 'WAKELOCK STANDBY'}
       </span>
       {elapsedLabel && (
-        <span className="font-mono tabular-nums text-[8.5px] sm:text-[9.5px] leading-none text-sky-100/95 border-l border-sky-500/35 pl-1.5 whitespace-nowrap">
+        <span className="font-mono tabular-nums text-[8.5px] sm:text-[9.5px] leading-none text-[var(--hud-text)] border-l border-[var(--hud-border-subtle)] pl-1.5 whitespace-nowrap">
           {elapsedLabel}
         </span>
       )}
@@ -567,14 +567,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute bottom-8 left-2.5 sm:bottom-9 sm:left-3 z-30 rounded bg-[#050c1d]/90 border border-sky-400/60 px-2 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.08em] text-sky-200 shadow-lg"
+            className="pointer-events-none absolute bottom-8 left-2.5 sm:bottom-9 sm:left-3 z-30 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-strong)] px-2 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.08em] text-[var(--hud-text-accent)] shadow-lg"
           >
             {fsNotice}
           </div>
         )}
 
         {layoutMode === 'split' ? (
-          <div className="relative h-full w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-sky-500/35">
+          <div className="relative h-full w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--hud-border)]">
             <section className="relative h-full w-full overflow-hidden bg-black">
               {hasRemoteVideo ? (
                 <MediaVideo
@@ -586,7 +586,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 <StandbyOverlay {...standbyProps} compact />
               )}
               {hasRemoteVideo && (
-                <div className="pointer-events-none absolute top-2.5 left-3 max-w-[70%] truncate z-20 rounded bg-[#050c1d]/85 border border-sky-500/30 px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-white">
+                <div className="pointer-events-none absolute top-2.5 left-3 max-w-[70%] truncate z-20 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-sm sm:text-base text-[var(--hud-text)]">
                   {remoteCallsign}
                 </div>
               )}
@@ -596,12 +596,12 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
             <section className="relative h-full w-full overflow-hidden bg-black">
               {renderLocalFeed(false)}
-              <div className="pointer-events-none absolute bottom-2 left-4 z-20 inline-flex items-center gap-1.5 rounded bg-[#050c1d]/80 border border-sky-500/35 px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-[11px] sm:text-xs text-sky-200">
+              <div className="pointer-events-none absolute bottom-2 left-4 z-20 inline-flex items-center gap-1.5 rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-2 py-0.5 font-display font-bold uppercase tracking-[0.04em] text-[11px] sm:text-xs text-[var(--hud-text-accent)]">
                 <span>{localCallsign}</span>
                 {isMicMuted && <MicOff className="w-3 h-3 text-rose-400 shrink-0" />}
               </div>
               <div className="pointer-events-none absolute top-3 right-4 z-20 flex flex-col items-end">
-                <span className="rounded bg-[#050c1d]/80 border border-sky-500/30 px-2 py-0.5 font-display tabular-nums tracking-[0.04em] text-[9.5px] sm:text-[11px] leading-none text-sky-100 whitespace-nowrap">
+                <span className="rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-2 py-0.5 font-display tabular-nums tracking-[0.04em] text-[9.5px] sm:text-[11px] leading-none text-[var(--hud-text)] whitespace-nowrap">
                   {telemetryLine}
                 </span>
                 {renderCornerTools()}
@@ -631,7 +631,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
             {(hasRemoteVideo || mainShowsLocal) && (
               <div className="pointer-events-none absolute top-2.5 left-3 sm:top-3 sm:left-4 max-w-[44%] sm:max-w-[52%] z-20">
-                <div className="inline-block max-w-full rounded bg-[#050c1d]/85 border border-sky-500/30 px-2 py-0.5 font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-white truncate">
+                <div className="inline-block max-w-full rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-2 py-0.5 font-display font-bold uppercase tracking-[0.03em] text-[13px] sm:text-[18px] lg:text-[20px] leading-none text-[var(--hud-text)] truncate">
                   {mainShowsLocal ? localFullCallsign : remoteCallsign}
                 </div>
               </div>
@@ -639,7 +639,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
             <div className="pointer-events-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 flex flex-col items-end">
               {hasRemoteVideo && (
-                <div className="rounded bg-[#050c1d]/85 border border-sky-500/35 px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-sky-100 whitespace-nowrap">
+                <div className="rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-[var(--hud-text)] whitespace-nowrap">
                   {telemetryLine}
                 </div>
               )}
@@ -666,13 +666,13 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 }}
                 aria-label="Tukar tampilan layar penuh antara kamera lokal dan kabin lawan"
                 title="Klik untuk menukar layar penuh"
-                className="group w-28 sm:w-44 md:w-48 overflow-hidden rounded border-2 border-sky-400/80 bg-black shadow-[0_8px_24px_rgba(0,0,0,0.92)] cursor-pointer transition-transform duration-150 hover:border-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 flex flex-col"
+                className="group w-28 sm:w-44 md:w-48 overflow-hidden rounded border-2 border-[var(--hud-border-strong)] bg-black shadow-[0_8px_24px_rgba(0,0,0,0.92)] cursor-pointer transition-transform duration-150 hover:border-[var(--hud-indicator)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-bright)] flex flex-col"
               >
-                <div className="pointer-events-none shrink-0 bg-[#050c1d]/95 border-b border-sky-500/40 px-1.5 sm:px-2 py-0.5 flex items-center justify-between gap-1">
-                  <span className="font-display font-bold uppercase tracking-[0.03em] text-[7.5px] sm:text-[9.5px] leading-none text-sky-100 truncate">
+                <div className="pointer-events-none shrink-0 bg-[var(--hud-strip)] border-b border-[var(--hud-border-subtle)] px-1.5 sm:px-2 py-0.5 flex items-center justify-between gap-1">
+                  <span className="font-display font-bold uppercase tracking-[0.03em] text-[7.5px] sm:text-[9.5px] leading-none text-[var(--hud-text-accent)] truncate">
                     {pipHeaderLabel}
                   </span>
-                  <span className="flex items-center gap-0.5 sm:gap-1 shrink-0 text-sky-300/90 group-hover:text-white transition-colors">
+                  <span className="flex items-center gap-0.5 sm:gap-1 shrink-0 text-[var(--hud-accent-bright)] group-hover:text-white transition-colors">
                     {!mainShowsLocal && isMicMuted && (
                       <MicOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-rose-400" />
                     )}
