@@ -17,8 +17,8 @@ import {
 export type { ScanProgress };
 
 export type CabinRole = 'host' | 'client';
-export type AutoRole = 'scanning' | 'host' | 'client';
-export type RoleControlMode = 'auto' | 'host' | 'client';
+export type AutoRole = 'idle' | 'scanning' | 'host' | 'client';
+export type RoleControlMode = 'idle' | 'host' | 'client';
 export type FacingMode = 'user' | 'environment';
 export type VideoLayoutMode = 'pip' | 'split';
 
@@ -32,6 +32,7 @@ export interface SignalingMessage {
   type:
     | 'register'
     | 'peer-ready'
+    | 'peer_online'
     | 'offer'
     | 'answer'
     | 'ice-candidate'
@@ -56,6 +57,14 @@ export interface NativeSignalingBridge {
   isConnected?: () => boolean;
 }
 
+export interface AndroidNetworkBridge {
+  getLocalIp?: () => string;
+  startHostBroadcast?: () => void;
+  startClientDiscovery?: () => void;
+  stopDiscovery?: () => void;
+  getDiscoveredHost?: () => string;
+}
+
 interface NetworkChangeStatus {
   connected?: boolean;
   connectionType?: string;
@@ -77,6 +86,8 @@ interface NetworkAwareNavigator extends Navigator {
 declare global {
   interface Window {
     __CAPACITOR_VIDCOMM_BRIDGE__?: NativeSignalingBridge;
+    AndroidNetwork?: AndroidNetworkBridge;
+    onUdpHostDiscovered?: (ip: string, port?: number) => void;
     Capacitor?: {
       isNativePlatform?: () => boolean;
       Plugins?: {
@@ -215,16 +226,6 @@ function readStoredLayout(): VideoLayoutMode {
   return 'pip';
 }
 
-function readStoredRoleMode(): RoleControlMode {
-  try {
-    const val = localStorage.getItem(STORAGE_ROLE_MODE_KEY);
-    if (val === 'host' || val === 'client' || val === 'auto') return val;
-  } catch {
-    // ignore storage errors
-  }
-  return 'auto';
-}
-
 function readStoredManualHostIp(): string {
   try {
     const val = localStorage.getItem(STORAGE_MANUAL_HOST_IP_KEY);
@@ -233,6 +234,39 @@ function readStoredManualHostIp(): string {
     // ignore storage errors
   }
   return '';
+}
+
+async function resolveDeviceLocalIp(timeoutMs = 1100): Promise<string | null> {
+  try {
+    const nativeIp = window.AndroidNetwork?.getLocalIp?.()?.trim() ?? '';
+    if (nativeIp && isPrivateLanIpv4(nativeIp)) {
+      return nativeIp;
+    }
+  } catch {
+    // ignore native bridge read error
+  }
+  return detectLocalIP(timeoutMs);
+}
+
+function parseDiscoveredHostPayload(raw: string | null | undefined): { ip: string; port: number } | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const obj = JSON.parse(trimmed) as { role?: string; ip?: string; port?: number };
+    if (obj.role && obj.role !== 'HOST') return null;
+    const ip = typeof obj.ip === 'string' ? obj.ip.trim() : '';
+    const port =
+      typeof obj.port === 'number' && Number.isInteger(obj.port) && obj.port > 0
+        ? obj.port
+        : DEFAULT_SIGNALING_PORT;
+    if (ip && isPrivateLanIpv4(ip)) {
+      return { ip, port };
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+  return null;
 }
 
 function createPeerId(): string {
@@ -312,17 +346,21 @@ export interface UseTacticalVidcommResult {
 }
 
 export function useTacticalVidcomm(): UseTacticalVidcommResult {
-  const [roleMode, setRoleModeState] = useState<RoleControlMode>(readStoredRoleMode);
+  const [roleMode, setRoleModeState] = useState<RoleControlMode>('idle');
   const [manualHostIp, setManualHostIpState] = useState<string>(readStoredManualHostIp);
-  const [autoRole, setAutoRoleState] = useState<AutoRole>(() => {
-    const initial = readStoredRoleMode();
-    return initial === 'host' ? 'host' : initial === 'client' ? 'client' : 'scanning';
-  });
+  const [autoRole, setAutoRoleState] = useState<AutoRole>('idle');
   const [layoutMode, setLayoutModeState] = useState<VideoLayoutMode>(readStoredLayout);
 
-  const [localIp, setLocalIp] = useState<string | null>(null);
+  const [localIp, setLocalIp] = useState<string | null>(() => {
+    try {
+      const nativeIp = window.AndroidNetwork?.getLocalIp?.()?.trim() ?? '';
+      return nativeIp && isPrivateLanIpv4(nativeIp) ? nativeIp : null;
+    } catch {
+      return null;
+    }
+  });
   const [peerLocalIp, setPeerLocalIp] = useState<string | null>(null);
-  const [isDetectingIp, setIsDetectingIp] = useState<boolean>(true);
+  const [isDetectingIp, setIsDetectingIp] = useState<boolean>(false);
   const [isScanningSubnet, setIsScanningSubnet] = useState<boolean>(false);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -590,7 +628,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   const defaultRoleForMode = (mode: RoleControlMode): AutoRole =>
-    mode === 'host' ? 'host' : mode === 'client' ? 'client' : 'scanning';
+    mode === 'host' ? 'host' : mode === 'client' ? 'client' : 'idle';
 
   /**
    * Triggers a fresh connection cycle within < 1 second (150ms debounce)
@@ -986,10 +1024,26 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         (pcRef.current?.connectionState === 'connected' ||
           pcRef.current?.iceConnectionState === 'connected');
 
+      if (msg.type === 'peer_online') {
+        if (alreadyLive) return;
+        if (roleModeRef.current === 'client') {
+          const pc = pcRef.current;
+          const state = pc?.signalingState;
+          if (state === 'have-local-offer' && pc?.localDescription) {
+            sendSignal({ type: 'offer', sdp: pc.localDescription });
+          } else if (!state || state === 'closed' || state === 'stable') {
+            await initiateAutoOffer();
+          }
+        } else if (roleModeRef.current === 'host') {
+          sendSignal({ type: 'peer-ready' });
+        }
+        return;
+      }
+
       // Forced-role & Deterministic IPv4 Anti-Glare Tie-Breaker:
-      // 1) If peer is a forced CLIENT connecting to HOST, Client sends createOffer() and Host waits.
-      // 2) If local device is forced CLIENT, Client initiates createOffer().
-      // 3) Otherwise (auto-negotiate), only the higher local IP (or peerId fallback) creates the Offer!
+      // 1) If peer is a CLIENT connecting to HOST, Client sends createOffer() and Host waits.
+      // 2) If local device is CLIENT, Client initiates createOffer().
+      // 3) Otherwise, higher local IP (or peerId fallback) creates the Offer.
       if (msg.type === 'register' || msg.type === 'peer-ready') {
         if (alreadyLive) return;
 
@@ -1018,8 +1072,11 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         }
 
         if (iAmOfferer) {
-          const state = pcRef.current?.signalingState;
-          if (!state || state === 'closed' || state === 'stable') {
+          const pc = pcRef.current;
+          const state = pc?.signalingState;
+          if (state === 'have-local-offer' && pc?.localDescription) {
+            sendSignal({ type: 'offer', sdp: pc.localDescription });
+          } else if (!state || state === 'closed' || state === 'stable') {
             await initiateAutoOffer();
           }
         } else if (msg.type === 'register') {
@@ -1175,7 +1232,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         if (!localIpRef.current && mountedRef.current) {
           setIsDetectingIp(true);
         }
-        const ip = await detectLocalIP(1100);
+        const ip = await resolveDeviceLocalIp(1100);
         if (!cancelled) {
           setIsDetectingIp(false);
           handleDetectedIpTransition(ip, reason);
@@ -1242,7 +1299,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         });
     }
 
-    // 4. Lightweight 2-second polling loop watching local WebRTC host candidate IP changes
+    // 4. Lightweight 2-second polling loop watching local IP changes
     const pollId = window.setInterval(() => {
       void probeIpOnce('poll');
     }, IP_POLL_INTERVAL_MS);
@@ -1266,7 +1323,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   // Re-probe IP immediately once camera/mic permission is granted (unmasks mDNS `.local` on Android WebView)
   useEffect(() => {
     if (localStream && localStream.getTracks().length > 0 && !localIpRef.current) {
-      void detectLocalIP(1200).then((ip) => {
+      void resolveDeviceLocalIp(1200).then((ip) => {
         if (mountedRef.current && ip && ip !== localIpRef.current) {
           localIpRef.current = ip;
           setLocalIp(ip);
@@ -1524,18 +1581,44 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   }, []);
 
   /**
-   * 100% Zero-Touch Auto-Negotiate Host / Client Engine:
-   * - Step A (Fast 1.5s Check): Parallel scan `<prefix>1..254` on port 8080 (`500ms` timeout).
-   * - Step B (Peer Found): Switch to CLIENT mode, connect immediately to peer's WebSocket,
-   *   exchange `localIp`, and let higher IP initiate `createOffer()`.
-   * - Step C (No Peer Found): Switch to HOST mode, connect to embedded local WebSocket (`ws://127.0.0.1:8080`),
-   *   and wait ready for peer #2 (plus non-disruptive background probe if both booted simultaneously).
+   * Simplified UDP Broadcast + WebSocket Signaling Engine:
+   * - `idle`: Standby screen shows the 2 big buttons (`COMMAND POST (HOST)` / `CABIN FDC (CLIENT)`).
+   * - `host`: Starts native UDP Broadcast on `255.255.255.255:8888` every 1s + connects `ws://127.0.0.1:8080`.
+   * - `client`: Starts native UDP Listener on port `8888` (or optional emergency IP) -> immediately connects
+   *             to `ws://<host_ip>:8080` and fires `createOffer()`.
    */
   useEffect(() => {
     const epoch = ++cycleEpochRef.current;
     let disposed = false;
+    let udpPollTimer: number | null = null;
 
     const isStale = () => disposed || epoch !== cycleEpochRef.current;
+
+    const cleanupUdpBridgeListeners = () => {
+      if (udpPollTimer !== null) {
+        window.clearInterval(udpPollTimer);
+        udpPollTimer = null;
+      }
+      window.onUdpHostDiscovered = undefined;
+    };
+
+    if (roleMode === 'idle') {
+      try {
+        window.AndroidNetwork?.stopDiscovery?.();
+      } catch {
+        // ignore native call errors
+      }
+      setAutoRole('idle');
+      setWsConnected(false);
+      setIsScanningSubnet(false);
+      setScanProgress(null);
+      setLinkStatus('scanning');
+      return () => {
+        disposed = true;
+        cleanupUdpBridgeListeners();
+        clearAllConnectionTimers();
+      };
+    }
 
     const startPresenceHeartbeat = () => {
       if (presenceTimerRef.current !== null) {
@@ -1553,7 +1636,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
     const nativeBridge = window.__CAPACITOR_VIDCOMM_BRIDGE__;
     if (nativeBridge) {
-      setAutoRole('host');
+      setAutoRole(roleMode === 'client' ? 'client' : 'host');
       setWsConnected(true);
       setIsScanningSubnet(false);
       setScanProgress(null);
@@ -1565,6 +1648,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       startPresenceHeartbeat();
       return () => {
         disposed = true;
+        cleanupUdpBridgeListeners();
         clearAllConnectionTimers();
         unsubscribe();
       };
@@ -1624,19 +1708,26 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       sendSignal({ type: 'register' });
       if (resolvedRole === 'client') {
         sendSignal({ type: 'peer-ready' });
+        void initiateAutoOffer();
       }
       startPresenceHeartbeat();
     };
 
-    const enterHostStandby = (allowBackgroundClientSwitch: boolean) => {
+    const enterHostMode = () => {
       if (isStale()) return;
 
       setAutoRole('host');
       setIsScanningSubnet(false);
       setScanProgress(null);
 
+      try {
+        window.AndroidNetwork?.startHostBroadcast?.();
+      } catch {
+        // ignore outside Capacitor APK
+      }
+
       const connectHostLocal = () => {
-        if (isStale()) return;
+        if (isStale() || roleModeRef.current !== 'host') return;
         if (wsRef.current) {
           try {
             wsRef.current.onopen = null;
@@ -1656,7 +1747,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
           ws.onopen = () => {
             attachLiveSocket(ws, HOST_LOCAL_ADDRESS, 'host', () => {
-              if (!isStale()) {
+              if (!isStale() && roleModeRef.current === 'host') {
                 reconnectTimerRef.current = window.setTimeout(connectHostLocal, HOST_WS_RETRY_MS);
               }
             });
@@ -1667,211 +1758,163 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           ws.onclose = () => {
             if (wsRef.current === ws) wsRef.current = null;
             setWsConnected(false);
-            if (!isStale()) {
+            if (!isStale() && roleModeRef.current === 'host') {
               reconnectTimerRef.current = window.setTimeout(connectHostLocal, HOST_WS_RETRY_MS);
             }
           };
         } catch {
           setWsConnected(false);
-          if (!isStale()) {
+          if (!isStale() && roleModeRef.current === 'host') {
             reconnectTimerRef.current = window.setTimeout(connectHostLocal, HOST_WS_RETRY_MS);
           }
         }
       };
 
       connectHostLocal();
-
-      if (!allowBackgroundClientSwitch) {
-        return;
-      }
-
-      // Simultaneous boot safeguard in AUTO mode: while waiting idle in AUTO-HOST with no peer yet,
-      // run a quiet background subnet check every ~4-5.5s (with jitter) without disturbing
-      // ws://127.0.0.1:8080 unless another Host actually answers!
-      if (hostBackoffScanTimerRef.current !== null) {
-        window.clearInterval(hostBackoffScanTimerRef.current);
-      }
-      const jitterMs = (peerIdRef.current.charCodeAt(peerIdRef.current.length - 1) % 7) * 220;
-      hostBackoffScanTimerRef.current = window.setInterval(() => {
-        if (isStale()) return;
-        if (roleModeRef.current !== 'auto' || autoRoleRef.current !== 'host') return;
-        if (linkStatusRef.current === 'active' || linkStatusRef.current === 'negotiating') return;
-        if (peerMessageSeenRef.current) return;
-
-        const ip = localIpRef.current;
-        if (!ip || isMixedContentBlockedWs('192.168.1.10:8080')) return;
-
-        const bgController = new AbortController();
-        scanAbortRef.current = bgController;
-
-        void fastScanActiveSubnet({
-          localIp: ip,
-          port: DEFAULT_SIGNALING_PORT,
-          signal: bgController.signal,
-          totalBudgetMs: FAST_SCAN_BUDGET_MS,
-          probeTimeoutMs: FAST_SUBNET_PROBE_TIMEOUT_MS,
-          batchSize: FAST_SUBNET_BATCH_SIZE,
-        }).then((hit) => {
-          if (!hit) return;
-          if (
-            isStale() ||
-            roleModeRef.current !== 'auto' ||
-            linkStatusRef.current === 'active' ||
-            linkStatusRef.current === 'negotiating' ||
-            peerMessageSeenRef.current
-          ) {
-            try {
-              hit.ws.close();
-            } catch {
-              // ignore
-            }
-            return;
-          }
-
-          if (hostBackoffScanTimerRef.current !== null) {
-            window.clearInterval(hostBackoffScanTimerRef.current);
-            hostBackoffScanTimerRef.current = null;
-          }
-          if (reconnectTimerRef.current !== null) {
-            window.clearTimeout(reconnectTimerRef.current);
-            reconnectTimerRef.current = null;
-          }
-          if (wsRef.current) {
-            try {
-              wsRef.current.onopen = null;
-              wsRef.current.onclose = null;
-              wsRef.current.onerror = null;
-              wsRef.current.onmessage = null;
-              wsRef.current.close();
-            } catch {
-              // ignore
-            }
-            wsRef.current = null;
-          }
-          attachLiveSocket(hit.ws, hit.address, 'client', () => {
-            if (!isStale()) scheduleAutoHeal(AUTO_HEAL_DELAY_MS);
-          });
-        });
-      }, 4200 + jitterMs);
     };
 
-    const enterForcedClientDirect = () => {
-      if (isStale()) return;
+    const connectClientToTarget = (targetAddr: string) => {
+      if (isStale() || roleModeRef.current !== 'client') return;
 
-      // Strictly HALT AUTO-HOST — never fall back to 127.0.0.1!
-      setAutoRole('client');
+      setDiscoveredHost(targetAddr);
       setIsScanningSubnet(false);
       setScanProgress(null);
-
-      const rawTarget = manualHostIpRef.current;
-      if (!isValidManualTargetHost(rawTarget)) {
-        setWsConnected(false);
-        setDiscoveredHost(null);
-        setLinkStatus('scanning');
-        return;
-      }
-
-      const norm = normalizeHostPort(rawTarget, DEFAULT_SIGNALING_PORT);
-      if (!norm) return;
-
-      const targetAddr = norm.address;
-      setDiscoveredHost(targetAddr);
 
       if (isMixedContentBlockedWs(targetAddr)) {
         setWsConnected(false);
         return;
       }
 
-      const connectDirectClient = () => {
-        if (isStale() || roleModeRef.current !== 'client') return;
-        if (wsRef.current) {
-          try {
-            wsRef.current.onopen = null;
-            wsRef.current.onclose = null;
-            wsRef.current.onerror = null;
-            wsRef.current.onmessage = null;
-            wsRef.current.close();
-          } catch {
-            // ignore
-          }
-          wsRef.current = null;
-        }
-
+      if (wsRef.current) {
         try {
-          const ws = new WebSocket(`ws://${targetAddr}`);
-          wsRef.current = ws;
+          wsRef.current.onopen = null;
+          wsRef.current.onclose = null;
+          wsRef.current.onerror = null;
+          wsRef.current.onmessage = null;
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
+      }
 
-          ws.onopen = () => {
-            attachLiveSocket(ws, targetAddr, 'client', () => {
-              if (!isStale() && roleModeRef.current === 'client') {
-                reconnectTimerRef.current = window.setTimeout(
-                  connectDirectClient,
-                  MANUAL_CLIENT_WS_RETRY_MS
-                );
-              }
-            });
-            // Immediately initiate WebRTC createOffer() when operator clicked SAMBUNGKAN SEKARANG
-            if (forceImmediateOfferRef.current && !isStale()) {
-              forceImmediateOfferRef.current = false;
-              void initiateAutoOffer();
-            }
-          };
+      try {
+        const ws = new WebSocket(`ws://${targetAddr}`);
+        wsRef.current = ws;
 
-          ws.onerror = () => {
-            // Silent; onclose schedules direct retry to targetAddr (never 127.0.0.1)
-          };
-
-          ws.onclose = () => {
-            if (wsRef.current === ws) wsRef.current = null;
-            setWsConnected(false);
+        ws.onopen = () => {
+          forceImmediateOfferRef.current = false;
+          attachLiveSocket(ws, targetAddr, 'client', () => {
             if (!isStale() && roleModeRef.current === 'client') {
               reconnectTimerRef.current = window.setTimeout(
-                connectDirectClient,
+                () => connectClientToTarget(targetAddr),
                 MANUAL_CLIENT_WS_RETRY_MS
               );
             }
-          };
-        } catch {
+          });
+        };
+
+        ws.onerror = () => {
+          // Silent; onclose handles retry
+        };
+
+        ws.onclose = () => {
+          if (wsRef.current === ws) wsRef.current = null;
           setWsConnected(false);
           if (!isStale() && roleModeRef.current === 'client') {
             reconnectTimerRef.current = window.setTimeout(
-              connectDirectClient,
+              () => connectClientToTarget(targetAddr),
               MANUAL_CLIENT_WS_RETRY_MS
             );
           }
+        };
+      } catch {
+        setWsConnected(false);
+        if (!isStale() && roleModeRef.current === 'client') {
+          reconnectTimerRef.current = window.setTimeout(
+            () => connectClientToTarget(targetAddr),
+            MANUAL_CLIENT_WS_RETRY_MS
+          );
         }
-      };
-
-      connectDirectClient();
+      }
     };
 
-    const runAutoNegotiate = async () => {
+    const enterClientDiscoveryMode = async () => {
       if (isStale()) return;
 
-      if (roleMode === 'host') {
-        enterHostStandby(false);
-        return;
-      }
-
-      if (roleMode === 'client') {
-        enterForcedClientDirect();
-        return;
-      }
-
-      if (scanAbortRef.current) {
-        scanAbortRef.current.abort();
-      }
-      const controller = new AbortController();
-      scanAbortRef.current = controller;
-
-      setAutoRole('scanning');
+      setAutoRole('client');
       setLinkStatus((prev) => (prev === 'active' ? 'active' : 'scanning'));
-      setIsScanningSubnet(true);
+
+      // Emergency manual IP override (explicitly entered in Settings -> Mode Darurat)
+      const rawTarget = manualHostIpRef.current;
+      if (forceImmediateOfferRef.current && isValidManualTargetHost(rawTarget)) {
+        const norm = normalizeHostPort(rawTarget, DEFAULT_SIGNALING_PORT);
+        if (norm) {
+          connectClientToTarget(norm.address);
+          return;
+        }
+      }
+
+      let activeClientTarget: string | null = null;
+      const handleFoundHost = (ip: string, port = DEFAULT_SIGNALING_PORT) => {
+        if (isStale() || roleModeRef.current !== 'client') return;
+        const norm = normalizeHostPort(`${ip}:${port}`, DEFAULT_SIGNALING_PORT);
+        if (!norm || !isPrivateLanIpv4(norm.host)) return;
+        if (localIpRef.current && norm.host === localIpRef.current) return;
+        if (activeClientTarget === norm.address && wsRef.current) return;
+
+        activeClientTarget = norm.address;
+        if (udpPollTimer !== null) {
+          window.clearInterval(udpPollTimer);
+          udpPollTimer = null;
+        }
+        persistManualHostIp(norm.port === DEFAULT_SIGNALING_PORT ? norm.host : norm.address);
+        connectClientToTarget(norm.address);
+      };
+
+      const hasNativeAndroidNetwork = Boolean(window.AndroidNetwork?.startClientDiscovery);
+
+      if (hasNativeAndroidNetwork) {
+        setIsScanningSubnet(true);
+        window.onUdpHostDiscovered = (ip, port) => {
+          handleFoundHost(ip, port);
+        };
+
+        try {
+          window.AndroidNetwork?.startClientDiscovery?.();
+        } catch {
+          // ignore
+        }
+
+        const immediate = parseDiscoveredHostPayload(window.AndroidNetwork?.getDiscoveredHost?.());
+        if (immediate) {
+          handleFoundHost(immediate.ip, immediate.port);
+          return;
+        }
+
+        udpPollTimer = window.setInterval(() => {
+          if (isStale() || activeClientTarget) return;
+          const polled = parseDiscoveredHostPayload(window.AndroidNetwork?.getDiscoveredHost?.());
+          if (polled) {
+            handleFoundHost(polled.ip, polled.port);
+          }
+        }, 350);
+        return;
+      }
+
+      // Web browser fallback (when running outside Capacitor Android APK)
+      if (isValidManualTargetHost(rawTarget)) {
+        const norm = normalizeHostPort(rawTarget, DEFAULT_SIGNALING_PORT);
+        if (norm) {
+          connectClientToTarget(norm.address);
+          return;
+        }
+      }
 
       let activeIp = localIpRef.current;
       if (!activeIp) {
-        activeIp = await detectLocalIP(1000);
-        if (isStale() || controller.signal.aborted) return;
+        activeIp = await resolveDeviceLocalIp(1000);
+        if (isStale()) return;
         if (activeIp) {
           localIpRef.current = activeIp;
           setLocalIp(activeIp);
@@ -1879,12 +1922,12 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         }
       }
 
-      // Step A: Fast 1.5-second scan across active subnet `<3-octets>.1..254:8080`
-      const canScanLan = Boolean(activeIp && !isMixedContentBlockedWs('192.168.1.10:8080'));
-      let hit = null;
+      if (activeIp && !isMixedContentBlockedWs('192.168.1.10:8080')) {
+        const controller = new AbortController();
+        scanAbortRef.current = controller;
+        setIsScanningSubnet(true);
 
-      if (canScanLan && activeIp) {
-        hit = await fastScanActiveSubnet({
+        const hit = await fastScanActiveSubnet({
           localIp: activeIp,
           port: DEFAULT_SIGNALING_PORT,
           signal: controller.signal,
@@ -1897,37 +1940,32 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
             }
           },
         });
-      }
 
-      if (isStale() || controller.signal.aborted) {
-        if (hit) {
-          try {
-            hit.ws.close();
-          } catch {
-            // ignore
-          }
+        if (isStale() || controller.signal.aborted) {
+          hit?.ws.close();
+          return;
         }
-        return;
+
+        if (hit) {
+          attachLiveSocket(hit.ws, hit.address, 'client', () => {
+            if (!isStale()) scheduleAutoHeal(AUTO_HEAL_DELAY_MS);
+          });
+          return;
+        }
       }
 
-      // Step B: Peer server responded -> automatically enter CLIENT mode!
-      if (hit) {
-        attachLiveSocket(hit.ws, hit.address, 'client', () => {
-          if (!isStale()) {
-            scheduleAutoHeal(AUTO_HEAL_DELAY_MS);
-          }
-        });
-        return;
-      }
-
-      // Step C: No peer found within 1.5s -> automatically enter HOST mode on ws://127.0.0.1:8080!
-      enterHostStandby(true);
+      setIsScanningSubnet(false);
     };
 
-    void runAutoNegotiate();
+    if (roleMode === 'host') {
+      enterHostMode();
+    } else if (roleMode === 'client') {
+      void enterClientDiscoveryMode();
+    }
 
     return () => {
       disposed = true;
+      cleanupUdpBridgeListeners();
       clearAllConnectionTimers();
       if (scanAbortRef.current) {
         scanAbortRef.current.abort();
@@ -1952,6 +1990,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     clearAllConnectionTimers,
     handleIncomingSignal,
     initiateAutoOffer,
+    persistManualHostIp,
     scheduleAutoHeal,
     sendSignal,
     setAutoRole,
@@ -2126,12 +2165,17 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const resetToAutoMode = useCallback(() => {
     sendSignal({ type: 'peer-left' });
     forceImmediateOfferRef.current = false;
-    persistRoleMode('auto');
+    try {
+      window.AndroidNetwork?.stopDiscovery?.();
+    } catch {
+      // ignore
+    }
+    persistRoleMode('idle');
     closePeerConnection(true);
     closeActiveWebSocket();
     setDiscoveredHost(null);
     setLocalCandidates([]);
-    setAutoRole('scanning');
+    setAutoRole('idle');
     setLinkStatus('scanning');
     setCycleNonce((n) => n + 1);
   }, [closeActiveWebSocket, closePeerConnection, persistRoleMode, sendSignal, setAutoRole]);
@@ -2139,7 +2183,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const refreshConnection = useCallback(async () => {
     const startedAt = Date.now();
     setIsRefreshing(true);
-    setIsScanningSubnet(roleModeRef.current === 'auto');
+    setIsScanningSubnet(roleModeRef.current === 'client');
     setScanProgress(null);
 
     sendSignal({ type: 'peer-left' });
@@ -2150,7 +2194,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     setAutoRole(defaultRoleForMode(roleModeRef.current));
     setLinkStatus('scanning');
 
-    const freshIp = await detectLocalIP(1200);
+    const freshIp = await resolveDeviceLocalIp(1200);
     if (mountedRef.current) {
       localIpRef.current = freshIp;
       setLocalIp(freshIp);
@@ -2170,6 +2214,11 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
   const disconnectCall = useCallback(() => {
     sendSignal({ type: 'peer-left' });
+    try {
+      window.AndroidNetwork?.stopDiscovery?.();
+    } catch {
+      // ignore
+    }
     closePeerConnection(true);
     closeActiveWebSocket();
     setDiscoveredHost(null);
@@ -2192,15 +2241,15 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     : null;
 
   const activeWsUrl =
-    role === 'host'
-      ? `ws://${HOST_LOCAL_ADDRESS}`
-      : roleMode === 'client'
-        ? manualClientNorm
-          ? `ws://${manualClientNorm.address}`
-          : 'ws://<IP-HOST>:8080'
+    roleMode === 'idle'
+      ? 'Menunggu pilih mode (HOST / CLIENT)'
+      : role === 'host'
+        ? `ws://${HOST_LOCAL_ADDRESS}`
         : discoveredHost
           ? `ws://${discoveredHost}`
-          : `ws://${HOST_LOCAL_ADDRESS}`;
+          : manualClientNorm
+            ? `ws://${manualClientNorm.address}`
+            : 'Mendengar UDP Broadcast :8888...';
 
   return {
     roleMode,

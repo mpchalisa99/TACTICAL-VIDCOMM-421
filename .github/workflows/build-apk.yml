@@ -58,9 +58,13 @@ jobs:
         run: |
           sed -i '/dependencies {/a \    implementation "org.java-websocket:Java-WebSocket:1.5.6"' android/app/build.gradle
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" \/>\n    <uses-permission android:name="android.permission.WAKE_LOCK" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>\n    <application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          PERMS='<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" \/>\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" \/>\n    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" \/>\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" \/>\n    <uses-permission android:name="android.permission.WAKE_LOCK" \/>\n    <uses-feature android:name="android.hardware.camera" android:required="false" \/>'
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            PERMS="<uses-permission android:name=\"android.permission.INTERNET\" \/>\n    $PERMS"
+          fi
+          sed -i "s|<application|$PERMS\n    <application android:usesCleartextTraffic=\"true\"|" "$MANIFEST"
 
-      - name: 8. Write Native MainActivity.java with IP Reader & WebSocket Server
+      - name: 8. Write Native MainActivity.java with UDP Broadcast Discovery & WebSocket Server
         run: |
           PKG_DIR="android/app/src/main/java/id/mil/tniau/tacticalvidcomm421"
           mkdir -p "$PKG_DIR"
@@ -68,7 +72,9 @@ jobs:
           package id.mil.tniau.tacticalvidcomm421;
 
           import android.Manifest;
+          import android.content.Context;
           import android.content.pm.PackageManager;
+          import android.net.wifi.WifiManager;
           import android.os.Bundle;
           import android.view.WindowManager;
           import android.webkit.JavascriptInterface;
@@ -79,40 +85,322 @@ jobs:
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.net.DatagramPacket;
+          import java.net.DatagramSocket;
           import java.net.Inet4Address;
           import java.net.InetAddress;
           import java.net.InetSocketAddress;
+          import java.net.InterfaceAddress;
           import java.net.NetworkInterface;
-          import java.util.Collections;
+          import java.nio.charset.StandardCharsets;
+          import java.util.ArrayList;
           import java.util.Enumeration;
+          import java.util.List;
           import org.java_websocket.WebSocket;
           import org.java_websocket.handshake.ClientHandshake;
           import org.java_websocket.server.WebSocketServer;
+          import org.json.JSONObject;
 
           public class MainActivity extends BridgeActivity {
+              private static final int SIGNALING_PORT = 8080;
+              private static final int UDP_DISCOVERY_PORT = 8888;
               private static TacticalSignalingServer localServer;
 
-              public class AndroidNetworkBridge {
-                  @JavascriptInterface
-                  public String getLocalIp() {
-                      try {
-                          Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-                          while (interfaces.hasMoreElements()) {
-                              NetworkInterface iface = interfaces.nextElement();
-                              if (iface.isLoopback() || !iface.isUp()) continue;
-                              Enumeration<InetAddress> addresses = iface.getInetAddresses();
-                              while (addresses.hasMoreElements()) {
-                                  InetAddress addr = addresses.nextElement();
-                                  if (!addr.isLoopbackAddress() && addr instanceof Inet4Address) {
-                                      String ip = addr.getHostAddress();
-                                      if (ip != null && (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172."))) {
-                                          return ip;
+              private WifiManager.MulticastLock multicastLock;
+              private volatile boolean broadcastingHost = false;
+              private volatile boolean listeningClient = false;
+              private Thread hostBroadcastThread;
+              private Thread clientListenThread;
+              private DatagramSocket clientListenSocket;
+              private volatile String lastDiscoveredHostJson = "";
+
+              private int scoreLanInterface(String ifaceName, String ip) {
+                  if (ip == null) return 999;
+                  String name = ifaceName != null ? ifaceName.toLowerCase() : "";
+                  boolean isWifiOrHotspot =
+                      name.contains("wlan") ||
+                      name.contains("ap") ||
+                      name.contains("swlan") ||
+                      name.contains("wifi") ||
+                      name.contains("softap") ||
+                      name.contains("eth");
+                  boolean isCellular =
+                      name.contains("rmnet") ||
+                      name.contains("ccmni") ||
+                      name.contains("pdp") ||
+                      name.contains("tun") ||
+                      name.contains("ppp");
+
+                  int base = isWifiOrHotspot ? 0 : (isCellular ? 50 : 20);
+                  if (ip.startsWith("192.168.43.")) return base + 1;
+                  if (ip.startsWith("192.168.")) return base + 2;
+                  if (ip.startsWith("172.")) return base + 3;
+                  if (ip.startsWith("10.")) return base + 4;
+                  return 999;
+              }
+
+              private boolean isPrivateIpv4(String ip) {
+                  if (ip == null) return false;
+                  if (ip.startsWith("192.168.") || ip.startsWith("10.")) return true;
+                  if (ip.startsWith("172.")) {
+                      String[] parts = ip.split("\\.");
+                      if (parts.length == 4) {
+                          try {
+                              int second = Integer.parseInt(parts[1]);
+                              return second >= 16 && second <= 31;
+                          } catch (NumberFormatException ignored) {}
+                      }
+                  }
+                  return false;
+              }
+
+              private String resolveBestLocalLanIp() {
+                  String bestIp = "";
+                  int bestScore = 999;
+                  try {
+                      Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+                      while (interfaces != null && interfaces.hasMoreElements()) {
+                          NetworkInterface iface = interfaces.nextElement();
+                          if (iface.isLoopback() || !iface.isUp()) continue;
+                          Enumeration<InetAddress> addresses = iface.getInetAddresses();
+                          while (addresses.hasMoreElements()) {
+                              InetAddress addr = addresses.nextElement();
+                              if (!addr.isLoopbackAddress() && addr instanceof Inet4Address) {
+                                  String ip = addr.getHostAddress();
+                                  if (isPrivateIpv4(ip)) {
+                                      int score = scoreLanInterface(iface.getName(), ip);
+                                      if (score < bestScore) {
+                                          bestScore = score;
+                                          bestIp = ip;
                                       }
                                   }
                               }
                           }
+                      }
+                  } catch (Exception ignored) {}
+                  return bestIp;
+              }
+
+              private List<InetAddress> resolveBroadcastTargets() {
+                  List<InetAddress> targets = new ArrayList<>();
+                  try {
+                      targets.add(InetAddress.getByName("255.255.255.255"));
+                  } catch (Exception ignored) {}
+
+                  try {
+                      Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+                      while (interfaces != null && interfaces.hasMoreElements()) {
+                          NetworkInterface iface = interfaces.nextElement();
+                          if (iface.isLoopback() || !iface.isUp()) continue;
+                          String name = iface.getName() != null ? iface.getName().toLowerCase() : "";
+                          if (name.contains("rmnet") || name.contains("ccmni") || name.contains("pdp")) {
+                              continue;
+                          }
+                          for (InterfaceAddress ifAddr : iface.getInterfaceAddresses()) {
+                              InetAddress bcast = ifAddr.getBroadcast();
+                              if (bcast instanceof Inet4Address) {
+                                  String host = bcast.getHostAddress();
+                                  if (host != null && !"255.255.255.255".equals(host) && !targets.contains(bcast)) {
+                                      targets.add(bcast);
+                                  }
+                              }
+                          }
+                      }
+                  } catch (Exception ignored) {}
+
+                  return targets;
+              }
+
+              private void acquireMulticastLock() {
+                  try {
+                      if (multicastLock == null) {
+                          WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                          if (wifi != null) {
+                              multicastLock = wifi.createMulticastLock("TacticalVidcommUdpLock");
+                              multicastLock.setReferenceCounted(false);
+                          }
+                      }
+                      if (multicastLock != null && !multicastLock.isHeld()) {
+                          multicastLock.acquire();
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void releaseMulticastLock() {
+                  try {
+                      if (multicastLock != null && multicastLock.isHeld()) {
+                          multicastLock.release();
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private synchronized void stopUdpDiscoveryInternal() {
+                  broadcastingHost = false;
+                  listeningClient = false;
+
+                  if (hostBroadcastThread != null) {
+                      hostBroadcastThread.interrupt();
+                      hostBroadcastThread = null;
+                  }
+                  if (clientListenSocket != null) {
+                      try {
+                          clientListenSocket.close();
                       } catch (Exception ignored) {}
-                      return "";
+                      clientListenSocket = null;
+                  }
+                  if (clientListenThread != null) {
+                      clientListenThread.interrupt();
+                      clientListenThread = null;
+                  }
+              }
+
+              private synchronized void startHostUdpBroadcast() {
+                  stopUdpDiscoveryInternal();
+                  startLocalSignalingServer();
+                  acquireMulticastLock();
+                  lastDiscoveredHostJson = "";
+                  broadcastingHost = true;
+
+                  hostBroadcastThread = new Thread(() -> {
+                      try (DatagramSocket socket = new DatagramSocket()) {
+                          socket.setBroadcast(true);
+                          while (broadcastingHost && !Thread.currentThread().isInterrupted()) {
+                              String localIp = resolveBestLocalLanIp();
+                              if (localIp != null && !localIp.isEmpty()) {
+                                  String json = "{\"role\":\"HOST\",\"ip\":\"" + localIp + "\",\"port\":" + SIGNALING_PORT + "}";
+                                  byte[] payload = json.getBytes(StandardCharsets.UTF_8);
+                                  for (InetAddress target : resolveBroadcastTargets()) {
+                                      try {
+                                          DatagramPacket packet = new DatagramPacket(
+                                              payload,
+                                              payload.length,
+                                              target,
+                                              UDP_DISCOVERY_PORT
+                                          );
+                                          socket.send(packet);
+                                      } catch (Exception ignored) {}
+                                  }
+                              }
+                              Thread.sleep(1000);
+                          }
+                      } catch (InterruptedException ignored) {
+                      } catch (Exception e) {
+                          e.printStackTrace();
+                      }
+                  }, "VidcommHostUdpBroadcast");
+                  hostBroadcastThread.setDaemon(true);
+                  hostBroadcastThread.start();
+              }
+
+              private synchronized void startClientUdpListener() {
+                  stopUdpDiscoveryInternal();
+                  acquireMulticastLock();
+                  lastDiscoveredHostJson = "";
+                  listeningClient = true;
+
+                  clientListenThread = new Thread(() -> {
+                      byte[] buf = new byte[1024];
+                      try {
+                          DatagramSocket socket = new DatagramSocket(null);
+                          socket.setReuseAddress(true);
+                          socket.setBroadcast(true);
+                          socket.bind(new InetSocketAddress(UDP_DISCOVERY_PORT));
+                          clientListenSocket = socket;
+
+                          while (listeningClient && !Thread.currentThread().isInterrupted()) {
+                              DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                              socket.receive(packet);
+                              String raw = new String(
+                                  packet.getData(),
+                                  packet.getOffset(),
+                                  packet.getLength(),
+                                  StandardCharsets.UTF_8
+                              ).trim();
+                              if (raw.isEmpty()) continue;
+
+                              try {
+                                  JSONObject obj = new JSONObject(raw);
+                                  if (!"HOST".equals(obj.optString("role"))) continue;
+
+                                  String hostIp = obj.optString("ip", "").trim();
+                                  if (hostIp.isEmpty() && packet.getAddress() != null) {
+                                      hostIp = packet.getAddress().getHostAddress();
+                                  }
+                                  int hostPort = obj.optInt("port", SIGNALING_PORT);
+                                  if (!isPrivateIpv4(hostIp)) continue;
+
+                                  String selfIp = resolveBestLocalLanIp();
+                                  if (hostIp.equals(selfIp)) continue;
+
+                                  JSONObject normalized = new JSONObject();
+                                  normalized.put("role", "HOST");
+                                  normalized.put("ip", hostIp);
+                                  normalized.put("port", hostPort);
+                                  lastDiscoveredHostJson = normalized.toString();
+
+                                  final String discoveredIp = hostIp;
+                                  final int discoveredPort = hostPort;
+                                  runOnUiThread(() -> {
+                                      WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                                      if (webView != null) {
+                                          String js =
+                                              "if (typeof window.onUdpHostDiscovered === 'function') { " +
+                                              "window.onUdpHostDiscovered(" + JSONObject.quote(discoveredIp) + ", " + discoveredPort + "); " +
+                                              "}";
+                                          webView.evaluateJavascript(js, null);
+                                      }
+                                  });
+                              } catch (Exception ignored) {}
+                          }
+                      } catch (Exception ignored) {
+                      } finally {
+                          if (clientListenSocket != null) {
+                              try {
+                                  clientListenSocket.close();
+                              } catch (Exception ignored) {}
+                              clientListenSocket = null;
+                          }
+                      }
+                  }, "VidcommClientUdpListener");
+                  clientListenThread.setDaemon(true);
+                  clientListenThread.start();
+              }
+
+              public class AndroidNetworkBridge {
+                  @JavascriptInterface
+                  public String getLocalIp() {
+                      return resolveBestLocalLanIp();
+                  }
+
+                  @JavascriptInterface
+                  public void startHostBroadcast() {
+                      startHostUdpBroadcast();
+                  }
+
+                  @JavascriptInterface
+                  public void startClientDiscovery() {
+                      startClientUdpListener();
+                  }
+
+                  @JavascriptInterface
+                  public void stopDiscovery() {
+                      stopUdpDiscoveryInternal();
+                  }
+
+                  @JavascriptInterface
+                  public String getDiscoveredHost() {
+                      return lastDiscoveredHostJson;
+                  }
+              }
+
+              public class AndroidAppBridge {
+                  @JavascriptInterface
+                  public void exitApp() {
+                      runOnUiThread(() -> {
+                          stopUdpDiscoveryInternal();
+                          releaseMulticastLock();
+                          finishAndRemoveTask();
+                      });
                   }
               }
 
@@ -131,18 +419,21 @@ jobs:
                       ActivityCompat.requestPermissions(this, permissions, 101);
                   }
 
+                  acquireMulticastLock();
                   startLocalSignalingServer();
               }
 
               @Override
               public void onStart() {
                   super.onStart();
-                  WebView webView = getBridge().getWebView();
+                  acquireMulticastLock();
+                  WebView webView = getBridge() != null ? getBridge().getWebView() : null;
                   if (webView != null) {
                       WebSettings settings = webView.getSettings();
                       settings.setMediaPlaybackRequiresUserGesture(false);
                       settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
                       webView.addJavascriptInterface(new AndroidNetworkBridge(), "AndroidNetwork");
+                      webView.addJavascriptInterface(new AndroidAppBridge(), "AndroidApp");
 
                       webView.setWebChromeClient(new WebChromeClient() {
                           @Override
@@ -156,7 +447,7 @@ jobs:
               private void startLocalSignalingServer() {
                   if (localServer == null) {
                       try {
-                          localServer = new TacticalSignalingServer(new InetSocketAddress("0.0.0.0", 8080));
+                          localServer = new TacticalSignalingServer(new InetSocketAddress("0.0.0.0", SIGNALING_PORT));
                           localServer.setReuseAddr(true);
                           localServer.start();
                       } catch (Exception e) {
@@ -168,6 +459,8 @@ jobs:
               @Override
               public void onDestroy() {
                   super.onDestroy();
+                  stopUdpDiscoveryInternal();
+                  releaseMulticastLock();
                   if (localServer != null) {
                       try {
                           localServer.stop();
@@ -183,11 +476,26 @@ jobs:
 
                   @Override
                   public void onOpen(WebSocket conn, ClientHandshake handshake) {
-                      broadcast("{\"type\":\"peer_online\"}", Collections.singletonList(conn));
+                      int peerCount = 0;
+                      for (WebSocket client : getConnections()) {
+                          if (client != conn && client.isOpen()) {
+                              peerCount++;
+                              client.send("{\"type\":\"peer_online\"}");
+                          }
+                      }
+                      if (peerCount > 0 && conn != null && conn.isOpen()) {
+                          conn.send("{\"type\":\"peer_online\"}");
+                      }
                   }
 
                   @Override
-                  public void onClose(WebSocket conn, int code, String reason, boolean remote) {}
+                  public void onClose(WebSocket conn, int code, String reason, boolean remote) {
+                      for (WebSocket client : getConnections()) {
+                          if (client != conn && client.isOpen()) {
+                              client.send("{\"type\":\"peer-left\"}");
+                          }
+                      }
+                  }
 
                   @Override
                   public void onMessage(WebSocket conn, String message) {

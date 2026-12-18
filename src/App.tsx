@@ -170,20 +170,15 @@ export default function App() {
         {/* 1. Slim Tactical Top Header Bar + Single Merged Status/Clock Strip */}
         <TacticalHeader
           linkStatus={vidcomm.linkStatus}
-          isScanning={
-            vidcomm.isRefreshing ||
-            (vidcomm.roleMode === 'auto' &&
-              (vidcomm.isScanningSubnet || vidcomm.autoRole === 'scanning'))
-          }
+          roleMode={vidcomm.roleMode}
+          isScanning={vidcomm.isRefreshing || vidcomm.isScanningSubnet}
           wibTime={device.wibTime}
         />
 
         {/* 2. 100% Edge-to-Edge Video Stage + WakeLock Micro-Badge + Exit APK + PiP */}
         <VideoStage
           roleMode={vidcomm.roleMode}
-          manualHostIp={vidcomm.manualHostIp}
           autoRole={vidcomm.autoRole}
-          activeWsUrl={vidcomm.activeWsUrl}
           localIp={vidcomm.localIp}
           peerLocalIp={vidcomm.peerLocalIp}
           isDetectingIp={vidcomm.isDetectingIp}
@@ -213,8 +208,6 @@ export default function App() {
           onRetryLocalMedia={vidcomm.retryLocalMedia}
           onForceHost={vidcomm.forceCommandPostHost}
           onForceClient={vidcomm.forceCabinFdcClient}
-          onConnectManualHost={vidcomm.connectToManualHost}
-          onResetToAuto={vidcomm.resetToAutoMode}
           onRefreshConnection={vidcomm.refreshConnection}
           onOpenSettings={() => setSettingsOpen(true)}
           onRequestExit={() => {
@@ -239,7 +232,7 @@ export default function App() {
         />
       </RuggedTabletFrame>
 
-      {/* Diagnostics & Forced Manual Role Modal */}
+      {/* Diagnostics & Emergency Manual Settings Modal */}
       <NetworkSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
@@ -285,7 +278,7 @@ export default function App() {
           }}
         >
           <div
-            className="w-full max-w-xs sm:max-w-sm rounded-xl bg-slate-950 border border-rose-500/50 shadow-2xl p-5 text-center space-y-4"
+            className="w-full max-w-xs sm:max-w-sm rounded-xl bg-[#060d1e] border border-sky-500/40 shadow-2xl p-5 text-center space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto w-11 h-11 rounded-full bg-rose-500/15 border border-rose-500/50 flex items-center justify-center text-rose-400">

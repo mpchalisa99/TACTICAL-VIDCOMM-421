@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Shield } from 'lucide-react';
-import type { LinkStatus } from '../hooks/useTacticalVidcomm';
+import type { LinkStatus, RoleControlMode } from '../hooks/useTacticalVidcomm';
 
 interface TacticalHeaderProps {
   linkStatus: LinkStatus;
+  roleMode?: RoleControlMode;
   isScanning?: boolean;
   wibTime: string;
 }
@@ -48,6 +49,7 @@ const EmblemImage: React.FC<EmblemImageProps> = ({ sources, alt, fallbackLabel }
 
 export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
   linkStatus,
+  roleMode = 'idle',
   isScanning = false,
   wibTime,
 }) => {
@@ -55,20 +57,34 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
 
   const statusText = isActive
     ? 'LINK ACTIVE • LAN P2P'
-    : isScanning
-      ? 'MEMINDAI JARINGAN LOKAL...'
-      : 'STANDBY • MENCARI KABIN LAWAN';
+    : roleMode === 'host'
+      ? 'HOST AKTIF • SIARAN UDP :8888'
+      : roleMode === 'client'
+        ? isScanning
+          ? 'CLIENT AKTIF • MENCARI HOST (:8888)'
+          : 'CLIENT AKTIF • MENYAMBUNGKAN P2P...'
+        : 'SIAGA • PILIH MODE POSKO / KABIN';
 
   const dotClass = isActive
     ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-    : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] animate-status-blink';
+    : roleMode === 'host'
+      ? 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)] animate-status-blink'
+      : roleMode === 'client'
+        ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] animate-status-blink'
+        : 'bg-sky-400/80';
 
-  const statusTextClass = isActive ? 'text-emerald-400' : 'text-amber-300';
+  const statusTextClass = isActive
+    ? 'text-emerald-400'
+    : roleMode === 'host'
+      ? 'text-sky-300'
+      : roleMode === 'client'
+        ? 'text-amber-300'
+        : 'text-sky-200';
 
   return (
-    <header className="shrink-0 z-30 pt-safe px-safe w-full bg-slate-950/92 backdrop-blur border-b border-emerald-500/40 select-none overflow-hidden">
+    <header className="shrink-0 z-30 pt-safe px-safe w-full bg-[#050b18]/95 backdrop-blur border-b border-sky-500/35 select-none overflow-hidden">
       {/* Slim Compact Tactical Title Row */}
-      <div className="tactical-camo-header py-1.5 px-3 [@media(max-height:480px)]:py-0.5 flex items-center justify-between gap-2 sm:gap-3 border-b border-emerald-500/25">
+      <div className="tactical-camo-header py-1.5 px-3 [@media(max-height:480px)]:py-0.5 flex items-center justify-between gap-2 sm:gap-3 border-b border-sky-500/25">
         {/* KIRI ATAS: Logo Swa Bhuwana Paksa */}
         <EmblemImage
           sources={[
@@ -85,7 +101,7 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
           <h1 className="font-display font-bold uppercase tracking-[0.04em] text-[clamp(14px,4vw,26px)] [@media(max-height:480px)]:text-[15px] leading-none tactical-title-gold whitespace-nowrap truncate max-w-full">
             TACTICAL-VIDCOMM 421
           </h1>
-          <p className="mt-0.5 font-display font-medium uppercase tracking-[0.08em] text-[clamp(7px,1.8vw,11px)] [@media(max-height:480px)]:hidden text-white/90 leading-none whitespace-nowrap truncate max-w-full drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+          <p className="mt-0.5 font-display font-medium uppercase tracking-[0.08em] text-[clamp(7px,1.8vw,11px)] [@media(max-height:480px)]:hidden text-sky-100/90 leading-none whitespace-nowrap truncate max-w-full drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
             COMMAND POST ↔ FDC • OFFLINE LAN VIDEO INTERCOM
           </p>
         </div>
@@ -102,8 +118,8 @@ export const TacticalHeader: React.FC<TacticalHeaderProps> = ({
         />
       </div>
 
-      {/* Single Thin Merged Status Strip (Status Koneksi + Jam WIB — tanpa ikon baterai/sinyal ganda) */}
-      <div className="h-6 px-3 bg-slate-950/95 flex items-center justify-between gap-2 text-xs">
+      {/* Single Thin Merged Status Strip */}
+      <div className="h-6 px-3 bg-[#040914]/95 flex items-center justify-between gap-2 text-xs">
         <div
           className="flex items-center gap-1.5 min-w-0 flex-1"
           role="status"

@@ -93,7 +93,7 @@ export const RuggedTabletFrame: React.FC<RuggedTabletFrameProps> = ({
         {/* Inner Deep Black Glass Bezel Lip */}
         <div className="relative flex-1 min-h-0 w-full rounded-[14px] sm:rounded-[18px] bg-black p-[4px] sm:p-[6px] border border-zinc-700/55 shadow-[inset_0_0_16px_rgba(0,0,0,1)] flex flex-col">
           {/* 100% Self-Contained LCD Glass Display */}
-          <div className="relative flex-1 min-h-0 w-full rounded-[10px] sm:rounded-[13px] overflow-hidden bg-[#060b08] border border-emerald-950/80 flex flex-col">
+          <div className="relative flex-1 min-h-0 w-full rounded-[10px] sm:rounded-[13px] overflow-hidden bg-[#040916] border border-sky-900/70 flex flex-col">
             {children}
 
             {/* Subtle Laminated Glass Reflection Sheen */}

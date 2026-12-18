@@ -26,20 +26,20 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onFlipCamera,
 }) => {
   return (
-    <footer className="shrink-0 z-30 w-full cyber-dock-plate border-t border-emerald-500/30 py-1.5 px-3 pb-[max(0.35rem,env(safe-area-inset-bottom))] px-safe select-none overflow-hidden">
+    <footer className="shrink-0 z-30 w-full cyber-dock-plate border-t border-sky-500/35 py-1.5 px-3 pb-[max(0.35rem,env(safe-area-inset-bottom))] px-safe select-none overflow-hidden">
       {/* Slim 3-Pill Tactical Control Bar flush to bottom edge */}
       <nav
         aria-label="Kontrol Audio dan Kamera"
         className="w-full flex items-center justify-center"
       >
-        <div className="pill-tray-bezel rounded-[16px] sm:rounded-[18px] px-1.5 sm:px-2.5 py-1 border border-zinc-400/40 grid grid-cols-3 gap-1.5 sm:gap-2.5 w-full max-w-[clamp(260px,96vw,430px)]">
+        <div className="pill-tray-bezel rounded-[16px] sm:rounded-[18px] px-1.5 sm:px-2.5 py-1 border border-sky-400/25 grid grid-cols-3 gap-1.5 sm:gap-2.5 w-full max-w-[clamp(260px,96vw,430px)]">
           {/* 1. MUTE MIC */}
           <button
             type="button"
             onClick={onToggleMic}
             aria-pressed={isMicMuted}
             aria-label={isMicMuted ? 'Aktifkan mikrofon' : 'Matikan mikrofon'}
-            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-xl min-w-0"
+            className="group flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-xl min-w-0"
           >
             <span
               className={`w-full h-[clamp(28px,4.6dvh,34px)] [@media(max-height:480px)]:h-6 rounded-full border flex items-center justify-center transition-all duration-150 group-active:scale-[0.97] ${

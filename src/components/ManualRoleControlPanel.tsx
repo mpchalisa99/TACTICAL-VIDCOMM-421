@@ -42,7 +42,6 @@ export const ManualRoleControlPanel: React.FC<ManualRoleControlPanelProps> = ({
   const [ipError, setIpError] = useState<string | null>(null);
   const userEditedRef = useRef<boolean>(false);
 
-  // Sync input with saved manualHostIp or auto-prefill active subnet segment (e.g. `10.35.123.`)
   useEffect(() => {
     if (manualHostIp.trim().length > 0) {
       if (!userEditedRef.current) {
@@ -81,7 +80,7 @@ export const ManualRoleControlPanel: React.FC<ManualRoleControlPanelProps> = ({
     const trimmed = draftIp.trim();
     const ok = onConnectManualHost(trimmed);
     if (!ok) {
-      const exampleIp = activePrefix ? `${activePrefix}211` : '10.35.123.211';
+      const exampleIp = activePrefix ? `${activePrefix}211` : '192.168.43.1';
       setIpError(`Isi IP lengkap Command Post (contoh: ${exampleIp})`);
       return;
     }
@@ -90,32 +89,31 @@ export const ManualRoleControlPanel: React.FC<ManualRoleControlPanelProps> = ({
     onConnectedAction?.();
   };
 
-  const placeholderText = activePrefix ? `${activePrefix}___` : '10.35.123.___';
+  const placeholderText = activePrefix ? `${activePrefix}___` : '192.168.43.___';
 
   return (
     <div className={`w-full text-left ${compact ? 'space-y-2' : 'space-y-2.5'}`}>
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[9.5px] sm:text-[10px] uppercase tracking-[0.12em] text-slate-400">
-          PILIH PERAN MANUAL (ANTI BENTROK HOTSPOT)
+        <span className="font-mono text-[9.5px] sm:text-[10px] uppercase tracking-[0.12em] text-sky-300/90">
+          KONTROL PERAN &amp; IP MANUAL (DARURAT)
         </span>
-        {roleMode !== 'auto' && (
+        {roleMode !== 'idle' && (
           <button
             type="button"
             onClick={() => {
               setIpError(null);
               onResetToAuto();
             }}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 hover:border-emerald-400/60 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-slate-300 hover:text-emerald-200 cursor-pointer transition-colors shrink-0"
+            className="inline-flex items-center gap-1 rounded border border-sky-700/70 hover:border-sky-400/70 bg-[#08152e] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-sky-200 hover:text-white cursor-pointer transition-colors shrink-0"
           >
             <RotateCcw className="w-2.5 h-2.5" aria-hidden="true" />
-            <span>AUTO</span>
+            <span>SIAGA</span>
           </button>
         )}
       </div>
 
-      {/* Two Bold Role Buttons */}
+      {/* Role Switcher */}
       <div className="grid grid-cols-1 gap-2">
-        {/* 1. MODE COMMAND POST (HOST) */}
         <button
           type="button"
           onClick={handleForceHostClick}
@@ -123,34 +121,33 @@ export const ManualRoleControlPanel: React.FC<ManualRoleControlPanelProps> = ({
             compact ? 'min-h-[40px] px-2.5 py-1.5' : 'min-h-[46px] px-3 py-2'
           } ${
             roleMode === 'host'
-              ? 'bg-emerald-600/28 border-emerald-400 text-emerald-50 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
-              : 'bg-slate-900/90 hover:bg-slate-800/90 border-slate-700 hover:border-emerald-500/60 text-slate-200'
+              ? 'bg-blue-600/35 border-sky-400 text-white shadow-[0_0_16px_rgba(56,189,248,0.22)]'
+              : 'bg-[#08152e]/90 hover:bg-[#0d2147] border-sky-900/70 hover:border-sky-500/60 text-slate-200'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <Server
               className={`w-4 h-4 shrink-0 ${
-                roleMode === 'host' ? 'text-emerald-300' : 'text-slate-400'
+                roleMode === 'host' ? 'text-sky-300' : 'text-slate-400'
               }`}
               aria-hidden="true"
             />
             <div className="min-w-0">
               <span className="block font-display font-bold uppercase tracking-[0.05em] text-xs sm:text-[13px] leading-tight truncate">
-                MODE COMMAND POST (HOST)
+                COMMAND POST (HOST)
               </span>
-              <span className="block font-mono text-[9.5px] text-emerald-300/85 truncate">
-                Paksa server lokal: ws://127.0.0.1:8080
+              <span className="block font-mono text-[9.5px] text-sky-300/85 truncate">
+                Siar UDP :8888 &amp; server ws://127.0.0.1:8080
               </span>
             </div>
           </div>
           {roleMode === 'host' && (
-            <span className="shrink-0 rounded bg-emerald-400/20 border border-emerald-400/60 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-emerald-200">
+            <span className="shrink-0 rounded bg-sky-400/20 border border-sky-400/60 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-sky-200">
               AKTIF
             </span>
           )}
         </button>
 
-        {/* 2. MODE CABIN FDC (CLIENT) */}
         <button
           type="button"
           onClick={handleForceClientClick}
@@ -158,45 +155,45 @@ export const ManualRoleControlPanel: React.FC<ManualRoleControlPanelProps> = ({
             compact ? 'min-h-[40px] px-2.5 py-1.5' : 'min-h-[46px] px-3 py-2'
           } ${
             roleMode === 'client'
-              ? 'bg-amber-500/25 border-amber-400 text-amber-50 shadow-[0_0_16px_rgba(245,158,11,0.2)]'
-              : 'bg-slate-900/90 hover:bg-slate-800/90 border-slate-700 hover:border-amber-500/60 text-slate-200'
+              ? 'bg-emerald-600/25 border-emerald-400 text-emerald-50 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+              : 'bg-[#08152e]/90 hover:bg-[#0d2147] border-sky-900/70 hover:border-sky-500/60 text-slate-200'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <Radio
               className={`w-4 h-4 shrink-0 ${
-                roleMode === 'client' ? 'text-amber-300' : 'text-slate-400'
+                roleMode === 'client' ? 'text-emerald-300' : 'text-slate-400'
               }`}
               aria-hidden="true"
             />
             <div className="min-w-0">
               <span className="block font-display font-bold uppercase tracking-[0.05em] text-xs sm:text-[13px] leading-tight truncate">
-                MODE CABIN FDC (CLIENT)
+                CABIN FDC (CLIENT)
               </span>
-              <span className="block font-mono text-[9.5px] text-amber-200/85 truncate">
-                Hentikan AUTO-HOST • langsung tembak IP Host
+              <span className="block font-mono text-[9.5px] text-sky-200/85 truncate">
+                Dengar sinyal UDP :8888 otomatis
               </span>
             </div>
           </div>
           {roleMode === 'client' && (
-            <span className="shrink-0 rounded bg-amber-400/20 border border-amber-400/60 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-amber-200">
+            <span className="shrink-0 rounded bg-emerald-400/20 border border-emerald-400/60 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-emerald-200">
               AKTIF
             </span>
           )}
         </button>
       </div>
 
-      {/* Direct IP Command Post Input + Green SAMBUNGKAN SEKARANG Button directly under CLIENT button */}
+      {/* Emergency Direct IP Input */}
       <form
         onSubmit={handleConnectSubmit}
-        className="rounded-lg bg-slate-900/85 border border-emerald-500/35 p-2.5 space-y-2"
+        className="rounded-lg bg-[#050e20]/95 border border-sky-500/35 p-2.5 space-y-2"
       >
         <div className="flex items-center justify-between gap-2">
           <label
             htmlFor={compact ? 'ip-cmd-post-compact' : 'ip-cmd-post-input'}
-            className="font-mono text-[10px] font-semibold uppercase tracking-wider text-emerald-200"
+            className="font-mono text-[10px] font-semibold uppercase tracking-wider text-sky-200"
           >
-            IP Command Post
+            IP Command Post (Darurat)
           </label>
           {roleMode === 'client' && discoveredHost && (
             <span
@@ -210,8 +207,8 @@ export const ManualRoleControlPanel: React.FC<ManualRoleControlPanelProps> = ({
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <div className="flex-1 min-w-0 flex items-center rounded-md bg-black/90 border border-slate-700 focus-within:border-emerald-400 px-2.5 min-h-[42px]">
-            <span className="font-mono text-[11px] text-emerald-400/85 select-none shrink-0 mr-0.5">
+          <div className="flex-1 min-w-0 flex items-center rounded-md bg-black/90 border border-sky-800/80 focus-within:border-sky-400 px-2.5 min-h-[42px]">
+            <span className="font-mono text-[11px] text-sky-400/85 select-none shrink-0 mr-0.5">
               ws://
             </span>
             <input
@@ -236,7 +233,7 @@ export const ManualRoleControlPanel: React.FC<ManualRoleControlPanelProps> = ({
 
           <button
             type="submit"
-            className="min-h-[42px] px-3.5 rounded-md bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] border border-emerald-300/80 text-white font-display font-bold uppercase tracking-[0.06em] text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-all shadow-[0_4px_14px_rgba(16,185,129,0.28)]"
+            className="min-h-[42px] px-3.5 rounded-md bg-blue-600 hover:bg-blue-500 active:scale-[0.99] border border-sky-300/80 text-white font-display font-bold uppercase tracking-[0.06em] text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-all shadow-[0_4px_14px_rgba(37,99,235,0.32)]"
           >
             <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>SAMBUNGKAN SEKARANG</span>
