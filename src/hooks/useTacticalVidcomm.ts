@@ -125,11 +125,11 @@ const CAMERA_RELEASE_DELAY_MS = 300;
 const CAMERA_RETRY_DELAY_MS = 400;
 const CAMERA_ACQUIRE_TIMEOUT_MS = 8500;
 
-/** Cap outgoing LAN video stream at 600 kbps to prevent bufferbloat on mobile Hotspots */
-const MAX_VIDEO_BITRATE_BPS = 600_000;
-/** 20ms (0.02s) playout delay hint minimizes WebView jitter buffer accumulation */
-const RECEIVER_PLAYOUT_DELAY_SEC = 0.02;
-const RECEIVER_JITTER_TARGET_MS = 20;
+/** Target 1.8 Mbps LAN video bitrate for crisp detail without hotspot bufferbloat */
+const MAX_VIDEO_BITRATE_BPS = 1_800_000;
+/** 0ms playout delay hint renders incoming frames immediately without jitter buffering */
+const RECEIVER_PLAYOUT_DELAY_SEC = 0;
+const RECEIVER_JITTER_TARGET_MS = 0;
 
 type LowLatencyAudioConstraints = MediaTrackConstraints & {
   latency?: number;
@@ -222,13 +222,138 @@ function preferHardwareVideoCodecs(pc: RTCPeerConnection | null): void {
   }
 }
 
+/**
+ * Tunes the video section of an SDP offer/answer:
+ * 1) Reorders `m=video` payload types so hardware-accelerated H264 (and its RTX) come first.
+ * 2) Adds `b=AS:2000` bandwidth ceiling inside the video m-section.
+ * 3) Injects `x-google-min-bitrate=800;x-google-start-bitrate=1500` on video codecs to prevent startup pixelation.
+ */
+function tuneSharpVideoSdp(sdp: string): string {
+  if (!sdp || !sdp.includes('m=video')) return sdp;
+
+  const lineEnding = sdp.includes('\r\n') ? '\r\n' : '\n';
+  const lines = sdp.split(/\r?\n/);
+
+  const videoStart = lines.findIndex((l) => l.startsWith('m=video '));
+  if (videoStart === -1) return sdp;
+
+  let videoEnd = lines.length;
+  for (let i = videoStart + 1; i < lines.length; i++) {
+    if (lines[i].startsWith('m=')) {
+      videoEnd = i;
+      break;
+    }
+  }
+
+  const videoSection = lines.slice(videoStart, videoEnd);
+
+  // Map payload type -> codec name & rtx associated pt
+  const ptCodecMap = new Map<string, string>();
+  const rtxAptMap = new Map<string, string>();
+  for (const line of videoSection) {
+    const rtpmapMatch = /^a=rtpmap:(\d+)\s+([^/\s]+)/i.exec(line);
+    if (rtpmapMatch) {
+      ptCodecMap.set(rtpmapMatch[1], rtpmapMatch[2].toUpperCase());
+    }
+    const fmtpAptMatch = /^a=fmtp:(\d+)\s+.*\bapt=(\d+)/i.exec(line);
+    if (fmtpAptMatch) {
+      rtxAptMap.set(fmtpAptMatch[1], fmtpAptMatch[2]);
+    }
+  }
+
+  const mLineParts = videoSection[0].split(' ');
+  if (mLineParts.length > 3) {
+    const header = mLineParts.slice(0, 3);
+    const pts = mLineParts.slice(3);
+
+    const h264Pts = new Set(
+      pts.filter((pt) => ptCodecMap.get(pt) === 'H264')
+    );
+    const vp8Pts = new Set(
+      pts.filter((pt) => ptCodecMap.get(pt) === 'VP8')
+    );
+
+    if (h264Pts.size > 0 || vp8Pts.size > 0) {
+      const rankPt = (pt: string): number => {
+        const codec = ptCodecMap.get(pt);
+        if (codec === 'H264') return 0;
+        if (codec === 'RTX' && h264Pts.has(rtxAptMap.get(pt) ?? '')) return 1;
+        if (codec === 'VP8') return 2;
+        if (codec === 'RTX' && vp8Pts.has(rtxAptMap.get(pt) ?? '')) return 3;
+        return 4;
+      };
+      const sortedPts = [...pts].sort((a, b) => rankPt(a) - rankPt(b));
+      videoSection[0] = [...header, ...sortedPts].join(' ');
+    }
+  }
+
+  // Ensure `b=AS:2000` is present in the video media section
+  const existingBAsIndex = videoSection.findIndex((l) => /^b=AS:/i.test(l));
+  if (existingBAsIndex !== -1) {
+    videoSection[existingBAsIndex] = 'b=AS:2000';
+  } else {
+    const cIndex = videoSection.findIndex((l) => l.startsWith('c=IN '));
+    const insertAt = cIndex !== -1 ? cIndex + 1 : 1;
+    videoSection.splice(insertAt, 0, 'b=AS:2000');
+  }
+
+  // Append x-google-min-bitrate=800;x-google-start-bitrate=1500 to H264/VP8 fmtp lines
+  const targetPts = new Set<string>();
+  ptCodecMap.forEach((codec, pt) => {
+    if (codec === 'H264' || codec === 'VP8') {
+      targetPts.add(pt);
+    }
+  });
+
+  const tunedSection: string[] = [];
+  const fmtpHandledPts = new Set<string>();
+
+  for (const line of videoSection) {
+    const fmtpMatch = /^a=fmtp:(\d+)\s+(.*)$/i.exec(line);
+    if (fmtpMatch && targetPts.has(fmtpMatch[1])) {
+      const pt = fmtpMatch[1];
+      fmtpHandledPts.add(pt);
+      let params = fmtpMatch[2].trim();
+      if (!/x-google-min-bitrate=/i.test(params)) {
+        params = `${params};x-google-min-bitrate=800`;
+      }
+      if (!/x-google-start-bitrate=/i.test(params)) {
+        params = `${params};x-google-start-bitrate=1500`;
+      }
+      tunedSection.push(`a=fmtp:${pt} ${params}`);
+    } else {
+      tunedSection.push(line);
+    }
+  }
+
+  // For target codecs without an existing a=fmtp line (e.g., VP8), insert one after their rtpmap
+  const finalVideoSection: string[] = [];
+  for (const line of tunedSection) {
+    finalVideoSection.push(line);
+    const rtpmapMatch = /^a=rtpmap:(\d+)\s+/i.exec(line);
+    if (rtpmapMatch && targetPts.has(rtpmapMatch[1]) && !fmtpHandledPts.has(rtpmapMatch[1])) {
+      const pt = rtpmapMatch[1];
+      fmtpHandledPts.add(pt);
+      finalVideoSection.push(
+        `a=fmtp:${pt} x-google-min-bitrate=800;x-google-start-bitrate=1500`
+      );
+    }
+  }
+
+  return [
+    ...lines.slice(0, videoStart),
+    ...finalVideoSection,
+    ...lines.slice(videoEnd),
+  ].join(lineEnding);
+}
+
 async function applyLowLatencyVideoSenderParams(
   sender: RTCRtpSender | null | undefined
 ): Promise<void> {
   if (!sender) return;
   try {
     if (sender.track && sender.track.kind === 'video' && 'contentHint' in sender.track) {
-      sender.track.contentHint = 'motion';
+      sender.track.contentHint = 'detail';
     }
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) {
@@ -241,7 +366,7 @@ async function applyLowLatencyVideoSenderParams(
       enc.priority = 'high';
       enc.networkPriority = 'high';
     }
-    params.degradationPreference = 'maintain-framerate';
+    params.degradationPreference = 'balanced';
     await sender.setParameters(params);
   } catch {
     try {
@@ -250,7 +375,7 @@ async function applyLowLatencyVideoSenderParams(
         fallback.encodings = [{}];
       }
       fallback.encodings[0].maxBitrate = MAX_VIDEO_BITRATE_BPS;
-      fallback.degradationPreference = 'maintain-framerate';
+      fallback.degradationPreference = 'balanced';
       await sender.setParameters(fallback);
     } catch {
       // ignore if sender parameters are not yet mutable
@@ -356,6 +481,8 @@ function createPeerId(): string {
 }
 
 export interface LinkStats {
+  width: number | null;
+  height: number | null;
   fps: number | null;
   latencyMs: number | null;
 }
@@ -456,7 +583,12 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
   const [connectedSince, setConnectedSince] = useState<number | null>(null);
   const [iceState, setIceState] = useState<RTCIceConnectionState>('new');
   const [localCandidates, setLocalCandidates] = useState<string[]>([]);
-  const [linkStats, setLinkStats] = useState<LinkStats>({ fps: null, latencyMs: null });
+  const [linkStats, setLinkStats] = useState<LinkStats>({
+    width: null,
+    height: null,
+    fps: null,
+    latencyMs: null,
+  });
 
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
@@ -836,7 +968,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
       if (newVideo) {
         if ('contentHint' in newVideo) {
-          newVideo.contentHint = 'motion';
+          newVideo.contentHint = 'detail';
         }
         let activeVideoSender: RTCRtpSender | null = null;
         if (videoTransceiver && videoTransceiver.sender.track) {
@@ -875,7 +1007,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
 
     if (videoTrack && stream) {
       if ('contentHint' in videoTrack) {
-        videoTrack.contentHint = 'motion';
+        videoTrack.contentHint = 'detail';
       }
       const videoSender = pc.addTrack(videoTrack, stream);
       void applyLowLatencyVideoSenderParams(videoSender);
@@ -1045,9 +1177,17 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         offerToReceiveAudio: true,
         offerToReceiveVideo: true,
       });
-      await pc.setLocalDescription(offer);
+      const tunedOffer: RTCSessionDescriptionInit = {
+        ...offer,
+        sdp: offer.sdp ? tuneSharpVideoSdp(offer.sdp) : offer.sdp,
+      };
+      try {
+        await pc.setLocalDescription(tunedOffer);
+      } catch {
+        await pc.setLocalDescription(offer);
+      }
       await applyBitrateCapToAllVideoSenders(pc);
-      sendSignal({ type: 'offer', sdp: pc.localDescription ?? offer });
+      sendSignal({ type: 'offer', sdp: pc.localDescription ?? tunedOffer });
     } catch {
       offeringRef.current = false;
       setLinkStatus(
@@ -1196,7 +1336,15 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           }
 
           offeringRef.current = false;
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          const tunedRemoteOffer: RTCSessionDescriptionInit = {
+            ...msg.sdp,
+            sdp: msg.sdp.sdp ? tuneSharpVideoSdp(msg.sdp.sdp) : msg.sdp.sdp,
+          };
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription(tunedRemoteOffer));
+          } catch {
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          }
           await syncTracksToPeerConnection(localStreamRef.current, true);
           for (const tr of pc.getTransceivers()) {
             if (tr.direction === 'recvonly') tr.direction = 'sendrecv';
@@ -1204,9 +1352,17 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           preferHardwareVideoCodecs(pc);
           await flushPendingIce(pc);
           const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
+          const tunedAnswer: RTCSessionDescriptionInit = {
+            ...answer,
+            sdp: answer.sdp ? tuneSharpVideoSdp(answer.sdp) : answer.sdp,
+          };
+          try {
+            await pc.setLocalDescription(tunedAnswer);
+          } catch {
+            await pc.setLocalDescription(answer);
+          }
           await applyBitrateCapToAllVideoSenders(pc);
-          sendSignal({ type: 'answer', sdp: pc.localDescription ?? answer });
+          sendSignal({ type: 'answer', sdp: pc.localDescription ?? tunedAnswer });
         } catch {
           closePeerConnection(true);
           scheduleAutoHeal(AUTO_HEAL_DELAY_MS);
@@ -1218,7 +1374,15 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
         const pc = pcRef.current;
         if (!pc || pc.signalingState !== 'have-local-offer') return;
         try {
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          const tunedRemoteAnswer: RTCSessionDescriptionInit = {
+            ...msg.sdp,
+            sdp: msg.sdp.sdp ? tuneSharpVideoSdp(msg.sdp.sdp) : msg.sdp.sdp,
+          };
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription(tunedRemoteAnswer));
+          } catch {
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          }
           await flushPendingIce(pc);
         } catch {
           // ignore stale/duplicate answer
@@ -1476,14 +1640,14 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
               navigator.mediaDevices.getUserMedia({
                 video: {
                   facingMode: { ideal: requestedFacing },
-                  width: { ideal: 640, max: 640 },
-                  height: { ideal: 480, max: 480 },
-                  frameRate: { ideal: 30, max: 30 },
+                  width: { ideal: 960, max: 1280 },
+                  height: { ideal: 540, max: 720 },
+                  frameRate: { ideal: 25, max: 30 },
                 },
                 audio: lowLatencyAudio,
               }),
               CAMERA_ACQUIRE_TIMEOUT_MS,
-              'getUserMedia(low-latency)'
+              'getUserMedia(sharp-540p)'
             );
           }
           if (mode === 'facing') {
@@ -1491,9 +1655,9 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
               navigator.mediaDevices.getUserMedia({
                 video: {
                   facingMode: requestedFacing,
-                  width: { ideal: 640, max: 640 },
-                  height: { ideal: 480, max: 480 },
-                  frameRate: { ideal: 30, max: 30 },
+                  width: { ideal: 960, max: 1280 },
+                  height: { ideal: 540, max: 720 },
+                  frameRate: { ideal: 25, max: 30 },
                 },
                 audio: true,
               }),
@@ -1549,7 +1713,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
           fresh.getVideoTracks().forEach((t) => {
             t.enabled = !isCamOffRef.current;
             if ('contentHint' in t) {
-              t.contentHint = 'motion';
+              t.contentHint = 'detail';
             }
           });
           fresh.getAudioTracks().forEach((t) => {
@@ -2075,16 +2239,22 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     };
   }, [closeActiveWebSocket, closePeerConnection]);
 
-  // Sample real WebRTC inbound FPS and candidate-pair RTT latency while linked
+  // Sample real WebRTC inbound resolution, FPS, and candidate-pair RTT latency while linked
   useEffect(() => {
     if (linkStatus !== 'active') {
-      const localTrackFps = localStreamRef.current
-        ?.getVideoTracks()[0]
-        ?.getSettings?.().frameRate;
+      const settings = localStreamRef.current?.getVideoTracks()[0]?.getSettings?.();
       setLinkStats({
+        width:
+          typeof settings?.width === 'number' && settings.width > 0
+            ? Math.round(settings.width)
+            : null,
+        height:
+          typeof settings?.height === 'number' && settings.height > 0
+            ? Math.round(settings.height)
+            : null,
         fps:
-          typeof localTrackFps === 'number' && localTrackFps > 0
-            ? Math.round(localTrackFps)
+          typeof settings?.frameRate === 'number' && settings.frameRate > 0
+            ? Math.round(settings.frameRate)
             : null,
         latencyMs: null,
       });
@@ -2097,10 +2267,19 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
       if (!pc || pc.connectionState === 'closed' || cancelled) return;
       try {
         const stats = await pc.getStats();
+        let width: number | null = null;
+        let height: number | null = null;
         let fps: number | null = null;
         let latencyMs: number | null = null;
+
         stats.forEach((report) => {
           if (report.type === 'inbound-rtp' && report.kind === 'video') {
+            if (typeof report.frameWidth === 'number' && report.frameWidth > 0) {
+              width = Math.round(report.frameWidth);
+            }
+            if (typeof report.frameHeight === 'number' && report.frameHeight > 0) {
+              height = Math.round(report.frameHeight);
+            }
             if (typeof report.framesPerSecond === 'number') {
               fps = Math.round(report.framesPerSecond);
             }
@@ -2113,8 +2292,19 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
             latencyMs = Math.max(1, Math.round(report.currentRoundTripTime * 1000));
           }
         });
+
+        // Immediate fallback to decoded HTMLVideoElement dimensions if inbound-rtp hasn't emitted yet
+        if ((!width || !height) && remoteVideoElRef.current) {
+          const vw = remoteVideoElRef.current.videoWidth;
+          const vh = remoteVideoElRef.current.videoHeight;
+          if (vw > 0 && vh > 0) {
+            width = vw;
+            height = vh;
+          }
+        }
+
         if (!cancelled) {
-          setLinkStats({ fps, latencyMs });
+          setLinkStats({ width, height, fps, latencyMs });
         }
       } catch {
         // ignore transient stats error
@@ -2122,7 +2312,7 @@ export function useTacticalVidcomm(): UseTacticalVidcommResult {
     };
 
     void sample();
-    const id = window.setInterval(() => void sample(), 2000);
+    const id = window.setInterval(() => void sample(), 1500);
     return () => {
       cancelled = true;
       window.clearInterval(id);

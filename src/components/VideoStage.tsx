@@ -103,7 +103,7 @@ const MediaVideo: React.FC<MediaVideoProps> = ({
       poster={TRANSPARENT_VIDEO_POSTER}
       onLoadedMetadata={isLocal ? onLocalVideoReady : undefined}
       onPlaying={isLocal ? onLocalVideoReady : undefined}
-      className={`w-full h-full object-cover bg-black block ${mirror ? 'scale-x-[-1]' : ''} ${className}`}
+      className={`w-full h-full object-cover bg-black block [image-rendering:auto] ${mirror ? 'scale-x-[-1]' : ''} ${className}`}
     />
   );
 };
@@ -297,10 +297,14 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const hasRemoteVideo = Boolean(remoteStream && remoteStream.getTracks().length > 0);
   const mirrorLocal = facingMode === 'user';
 
-  const fpsDisplay = linkStats.fps !== null ? String(linkStats.fps) : '--';
+  const resDisplay =
+    linkStats.width && linkStats.height
+      ? `${linkStats.width}×${linkStats.height}`
+      : '--×--';
+  const fpsDisplay = linkStats.fps !== null ? `${linkStats.fps} FPS` : '-- FPS';
   const latencyDisplay =
-    linkStats.latencyMs !== null ? `${linkStats.latencyMs}ms` : '--';
-  const telemetryLine = `FPS: ${fpsDisplay} / LATENCY: ${latencyDisplay} (LAN ONLY)`;
+    linkStats.latencyMs !== null ? `${linkStats.latencyMs}ms` : '--ms';
+  const telemetryLine = `${resDisplay} • ${fpsDisplay} • RTT ${latencyDisplay}`;
 
   const renderLocalSwitchingOverlay = (isSmall: boolean) => (
     <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/75 text-center px-2">
@@ -601,7 +605,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 {isMicMuted && <MicOff className="w-3 h-3 text-rose-400 shrink-0" />}
               </div>
               <div className="pointer-events-none absolute top-3 right-4 z-20 flex flex-col items-end">
-                <span className="rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-2 py-0.5 font-display tabular-nums tracking-[0.04em] text-[9.5px] sm:text-[11px] leading-none text-[var(--hud-text)] whitespace-nowrap">
+                <span className="rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-1.5 py-0.5 font-mono tabular-nums tracking-[0.03em] text-[8.5px] sm:text-[10px] leading-none text-[var(--hud-text-accent)] whitespace-nowrap">
                   {telemetryLine}
                 </span>
                 {renderCornerTools()}
@@ -639,7 +643,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
             <div className="pointer-events-none absolute top-2.5 right-3 sm:top-3 sm:right-4 z-20 flex flex-col items-end">
               {hasRemoteVideo && (
-                <div className="rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-2 py-0.5 font-display tabular-nums font-medium uppercase tracking-[0.035em] text-[9px] sm:text-[11px] leading-none text-[var(--hud-text)] whitespace-nowrap">
+                <div className="rounded bg-[var(--hud-overlay)] border border-[var(--hud-border-subtle)] px-1.5 py-0.5 font-mono tabular-nums font-medium uppercase tracking-[0.03em] text-[8.5px] sm:text-[10px] leading-none text-[var(--hud-text-accent)] whitespace-nowrap">
                   {telemetryLine}
                 </div>
               )}
